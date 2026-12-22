@@ -2225,7 +2225,7 @@ async function getFilteredAndSortedResponses(options: {
 }
 
 export const formsResponsesRouter = createHonoApp()
-  .use("/:id/responses*", withDualFormAuth("VIEWER"))
+  .use("/:id/responses/*", withDualFormAuth("VIEWER"))
   .get(
     "/:id/responses",
     zValidator("query", listResponsesQuerySchema),

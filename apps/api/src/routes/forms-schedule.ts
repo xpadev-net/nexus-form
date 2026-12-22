@@ -133,7 +133,7 @@ async function snapshotVersionExists(
 }
 
 export const formsScheduleRouter = createHonoApp()
-  .use("/:id/schedule*", withDualFormAuth("VIEWER"))
+  .use("/:id/schedule/*", withDualFormAuth("VIEWER"))
   .get(
     "/:id/schedule",
     zValidator("query", paginationQuerySchema),

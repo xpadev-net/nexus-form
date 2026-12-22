@@ -129,7 +129,7 @@ export type GoogleSheetsSyncJobResponse = z.infer<
 >;
 
 export const formsIntegrationsRouter = createHonoApp()
-  .use("/:id/integrations*", withDualFormAuth("OWNER"))
+  .use("/:id/integrations/*", withDualFormAuth("OWNER"))
   .get("/:id/integrations/google-sheets", async (c) => {
     const formId = c.req.param("id");
     const integration = await getFormIntegration(formId);

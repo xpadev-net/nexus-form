@@ -194,10 +194,14 @@ export const auth = betterAuth({
       role: {
         type: "string",
         defaultValue: "user",
+        // Better Auth の additionalFields は既定でクライアントから書き込める。
+        // 権限に関わる値を /update-user などで変更させない。
+        input: false,
       },
       isSuspended: {
         type: "boolean",
         defaultValue: false,
+        input: false,
       },
     },
   },

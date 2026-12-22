@@ -575,6 +575,42 @@ describe("API Route Integration Tests", () => {
     });
   });
 
+  describe("form management routes", () => {
+    // ルーターを個別に mount するテストでは、ミドルウェアの path パターンが
+    // どの経路にも一致しないミスを検出できない。組み立て済みアプリの全経路を対象にする。
+    it("rejects every non-public form route without credentials", async () => {
+      const { clearRateLimitStoreForTests } = await import("../lib/rate-limit");
+      const isPublicRoute = (path: string) =>
+        path.startsWith("/api/forms/public/") ||
+        path === "/api/forms/invites/:token" ||
+        path === "/api/forms/shared/:token";
+      const routes = new Map(
+        app.routes
+          .filter(
+            ({ method, path }) =>
+              method !== "ALL" &&
+              path.startsWith("/api/forms") &&
+              !isPublicRoute(path),
+          )
+          .map(({ method, path }) => [`${method} ${path}`, { method, path }]),
+      );
+      expect(routes.size).toBeGreaterThan(50);
+
+      const unguarded: string[] = [];
+      for (const [name, { method, path }] of routes) {
+        clearRateLimitStoreForTests();
+        const res = await app.request(path.replace(/:[A-Za-z]+/g, "1"), {
+          method,
+          headers: { "Content-Type": "application/json" },
+          ...(method === "GET" ? {} : { body: "{}" }),
+        });
+        if (res.status !== 401) unguarded.push(`${name} -> ${res.status}`);
+      }
+
+      expect(unguarded).toEqual([]);
+    });
+  });
+
   describe("Non-existent routes", () => {
     it("should return 404 for unknown paths", async () => {
       const res = await app.request("/api/non-existent-route");

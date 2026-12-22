@@ -92,7 +92,7 @@ function configErrorResponse(
 }
 
 export const formsValidationRulesRouter = createHonoApp()
-  .use("/:id/validation-rules*", withDualFormAuth("VIEWER"))
+  .use("/:id/validation-rules/*", withDualFormAuth("VIEWER"))
   .get(
     "/:id/validation-rules",
     zValidator("query", paginationQuerySchema),

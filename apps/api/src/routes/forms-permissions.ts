@@ -189,8 +189,8 @@ export type FormShareLinkResponse = z.infer<typeof FormShareLinkResponseSchema>;
 export type FormPermissionErrorResponse = ErrorResponse;
 
 export const formsPermissionsRouter = createHonoApp()
-  .use("/:id/permissions*", withDualFormAuth("VIEWER"))
-  .use("/:id/share-links*", withDualFormAuth("EDITOR"))
+  .use("/:id/permissions/*", withDualFormAuth("VIEWER"))
+  .use("/:id/share-links/*", withDualFormAuth("EDITOR"))
   .get(
     "/:id/permissions",
     withDualFormAuth("EDITOR"),

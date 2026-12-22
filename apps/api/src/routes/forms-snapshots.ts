@@ -198,7 +198,7 @@ function isFormStructureMutationConflict(error: unknown): boolean {
 }
 
 export const formsSnapshotsRouter = createHonoApp()
-  .use("/:id/snapshots*", withDualFormAuth("VIEWER"))
+  .use("/:id/snapshots/*", withDualFormAuth("VIEWER"))
   .use("/:id/diff", withDualFormAuth("VIEWER"))
   .use("/:id/unpublished-changes", withDualFormAuth("VIEWER"))
 
