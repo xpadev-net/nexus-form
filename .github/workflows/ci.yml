@@ -112,7 +112,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: mysql://root:ci_root@127.0.0.1:3306/nexus_form_ci
+      DATABASE_URL: mysql://root:ci_root@127.0.0.1:3306/nexus_form_ci?allowPublicKeyRetrieval=true
       REDIS_URL: redis://127.0.0.1:6379
       AUTH_SECRET: ci-test-auth-secret-must-be-at-least-32-characters
     steps:
@@ -185,7 +185,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: mysql://root:ci_root@127.0.0.1:3306/nexus_form_ci
+      DATABASE_URL: mysql://root:ci_root@127.0.0.1:3306/nexus_form_ci?allowPublicKeyRetrieval=true
       REDIS_URL: redis://127.0.0.1:6379
       AUTH_SECRET: ci-test-auth-secret-must-be-at-least-32-characters
       BETTER_AUTH_SECRET: ci-test-auth-secret-must-be-at-least-32-characters
