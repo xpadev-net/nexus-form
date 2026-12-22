@@ -77,6 +77,38 @@ const createBlockquote = (editor: PlateEditor): TElement => ({
   children: [editor.api.create.block({ type: KEYS.p })],
 });
 
+const isInsideType = (editor: PlateEditor, type: string): boolean =>
+  editor.api.above({ match: { type } }) !== undefined;
+
+// Saved quotes carry the merge ID of the block they wrap. Hand it back before
+// the quote is removed so that unquoting still counts as a change to that block.
+const returnNodeIdToChild = (
+  editor: PlateEditor,
+  [quote, path]: NodeEntry<TElement>,
+) => {
+  const childPath = [...path, 0];
+  const child = editor.api.node<TElement>(childPath);
+
+  if (quote.nodeId && child && !child[0].nodeId) {
+    editor.tf.setNodes({ nodeId: quote.nodeId }, { at: childPath });
+  }
+};
+
+export const toggleBlockquote = (editor: PlateEditor) => {
+  // Quoting from inside a code block would nest its lines, which code blocks
+  // cannot hold.
+  if (isInsideType(editor, KEYS.codeBlock)) return;
+
+  const quote = editor.api.above<TElement>({
+    match: { type: KEYS.blockquote },
+  });
+  // With more children only part of the quote may be lifted out, and the ID
+  // then has to stay with the remaining quote.
+  if (quote?.[0].children.length === 1) returnNodeIdToChild(editor, quote);
+
+  editor.tf.toggleBlock(KEYS.blockquote, { wrap: true });
+};
+
 type InsertBlockOptions = {
   upsert?: boolean;
 };
@@ -97,7 +129,9 @@ export const insertBlock = (
     const isCurrentBlockEmpty = editor.api.isEmpty(currentNode);
     const currentBlockType = getBlockType(currentNode);
 
-    const isSameBlockType = type === currentBlockType;
+    const isSameBlockType =
+      type === currentBlockType ||
+      (type === KEYS.blockquote && isInsideType(editor, KEYS.blockquote));
 
     if (upsert && isCurrentBlockEmpty && isSameBlockType) {
       return;
@@ -185,8 +219,7 @@ const setBlockMap: Record<
   [KEYS.ul]: setList,
   [ACTION_THREE_COLUMNS]: (editor) => toggleColumnGroup(editor, { columns: 3 }),
   [KEYS.codeBlock]: (editor) => toggleCodeBlock(editor),
-  [KEYS.blockquote]: (editor) =>
-    editor.tf.toggleBlock(KEYS.blockquote, { wrap: true }),
+  [KEYS.blockquote]: toggleBlockquote,
   ...Object.fromEntries(
     FORM_QUESTION_TYPES.map((type) => [type, setFormBlock]),
   ),
@@ -267,6 +300,7 @@ export const setBlockType = (
 
         if (node.type === KEYS.blockquote) {
           const childCount = node.children.length;
+          returnNodeIdToChild(editor, entry);
           editor.tf.unwrapNodes({ at, match: (n) => n === node });
 
           for (let index = 0; index < childCount; index++) {
@@ -305,6 +339,19 @@ export const setBlockType = (
       setEntry(entry);
     });
   });
+};
+
+/** Turns each block into `type`. Paths must be in document order. */
+export const setBlockTypeAtPaths = (
+  editor: PlateEditor,
+  type: string,
+  paths: Path[],
+) => {
+  // Unwrapping a quote can add siblings, so start from the end to keep the
+  // remaining paths valid.
+  for (const at of [...paths].reverse()) {
+    setBlockType(editor, type, { at });
+  }
 };
 
 export const getBlockType = (block: TElement) => {

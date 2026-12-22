@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/heading-node";
 import { HrElement } from "@/components/ui/hr-node";
 import { ParagraphElement } from "@/components/ui/paragraph-node";
+import { toggleBlockquote } from "../transforms";
 
 export const BasicBlocksKit = [
   ParagraphPlugin.withComponent(ParagraphElement),
@@ -67,7 +68,12 @@ export const BasicBlocksKit = [
   BlockquotePlugin.configure({
     inputRules: [BlockquoteRules.markdown()],
     node: { component: BlockquoteElement },
-    shortcuts: { toggle: { keys: "mod+shift+." } },
+    shortcuts: {
+      toggle: {
+        keys: "mod+shift+.",
+        handler: ({ editor }) => toggleBlockquote(editor),
+      },
+    },
   }),
   HorizontalRulePlugin.configure({
     inputRules: [

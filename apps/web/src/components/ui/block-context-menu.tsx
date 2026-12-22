@@ -8,7 +8,10 @@ import { KEYS } from "platejs";
 import { useEditorPlugin, usePlateState, usePluginOption } from "platejs/react";
 import { type ReactNode, useCallback } from "react";
 
-import { setBlockType } from "@/components/editor/transforms";
+import {
+  setBlockType,
+  setBlockTypeAtPaths,
+} from "@/components/editor/transforms";
 import {
   getEventTargetElement,
   resolveBlockContextMenuTargetId,
@@ -47,12 +50,14 @@ export function BlockContextMenu({ children }: { children: ReactNode }) {
         return;
       }
 
-      editor
-        .getApi(BlockSelectionPlugin)
-        .blockSelection.getNodes()
-        .forEach(([, path]) => {
-          setBlockType(editor, type, { at: path });
-        });
+      setBlockTypeAtPaths(
+        editor,
+        type,
+        editor
+          .getApi(BlockSelectionPlugin)
+          .blockSelection.getNodes()
+          .map(([, path]) => path),
+      );
     },
     [editor],
   );

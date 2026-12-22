@@ -53,6 +53,25 @@ describe("ensureNodeIds", () => {
     ensureNodeIds(nodes);
     expect(nodes[0]?.nodeId).toBe("existing");
   });
+
+  it("gives a new quote the ID of the block it wraps", () => {
+    const nodes: Node[] = [
+      { type: "blockquote", children: [p("n1", "a"), p("n2", "b")] },
+    ];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).toBe("n1");
+    expect((nodes[0]?.children as Children)[0]).not.toHaveProperty("nodeId");
+  });
+
+  it("does not reuse an ID that another top-level node already has", () => {
+    const nodes: Node[] = [
+      { type: "blockquote", children: [p("n1", "a")] },
+      p("n1", "b"),
+    ];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).not.toBe("n1");
+    expect(nodes[1]?.nodeId).toBe("n1");
+  });
 });
 
 describe("mergePlateContent", () => {
@@ -322,5 +341,31 @@ describe("applyConflictResolutions", () => {
     const result = mergePlateContent(base, local, remote);
     const resolved = applyConflictResolutions(result, { b1: "remote" });
     expect(resolved).toHaveLength(2);
+  });
+});
+
+describe("quoting a block while someone else changes it", () => {
+  const base = [p("n1", "keep"), p("n2", "text")];
+  const quoted = [
+    p("n1", "keep"),
+    { type: "blockquote", children: [p("n2", "text")] },
+  ];
+
+  it("reports a conflict instead of restoring a deleted block", () => {
+    const result = mergePlateContent(base, quoted, [p("n1", "keep")]);
+    expect(result.conflicts).toMatchObject([
+      { nodeId: "n2", conflictType: "deleted_vs_modified" },
+    ]);
+  });
+
+  it("reports a conflict instead of keeping both versions", () => {
+    const result = mergePlateContent(base, quoted, [
+      p("n1", "keep"),
+      p("n2", "edited"),
+    ]);
+    expect(result.conflicts).toMatchObject([
+      { nodeId: "n2", conflictType: "modified_both" },
+    ]);
+    expect(result.merged).toHaveLength(2);
   });
 });

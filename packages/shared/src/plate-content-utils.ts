@@ -610,16 +610,44 @@ function validatePlateNodeTree(
   return true;
 }
 
+function takeQuotedNodeId(
+  node: Record<string, unknown>,
+  usedIds: Set<unknown>,
+): string | undefined {
+  if (node.type !== "blockquote" || !Array.isArray(node.children)) {
+    return undefined;
+  }
+
+  const child: unknown = node.children[0];
+  if (!isRecord(child)) return undefined;
+
+  const { nodeId } = child;
+  if (typeof nodeId !== "string" || nodeId.length === 0) return undefined;
+  if (usedIds.has(nodeId)) return undefined;
+
+  usedIds.add(nodeId);
+  delete child.nodeId;
+  return nodeId;
+}
+
 /**
  * Ensure every top-level node has a stable `nodeId` for merge tracking.
  *
  * - Form question nodes: copies `blockId` to `nodeId` (if nodeId is absent).
+ * - Blockquotes: take over the `nodeId` of their first child, so quoting a
+ *   block is merged as a change to that block and not as a delete plus an add.
  * - Other nodes: generates a new UUID as `nodeId`.
  * - Nodes that already have a `nodeId` are left untouched.
  *
  * Mutates the array in-place and returns it for convenience.
  */
 export function ensureNodeIds(nodes: unknown[]): unknown[] {
+  // Merging keys nodes by ID, so an ID must never be taken over twice.
+  const usedIds = new Set<unknown>();
+  for (const node of nodes) {
+    if (isRecord(node)) usedIds.add(node.nodeId);
+  }
+
   for (const node of nodes) {
     if (node == null || typeof node !== "object") continue;
     const el = node as Record<string, unknown>;
@@ -629,7 +657,7 @@ export function ensureNodeIds(nodes: unknown[]): unknown[] {
     if (isPlateQuestionType(el.type) && typeof el.blockId === "string") {
       el.nodeId = el.blockId;
     } else {
-      el.nodeId = crypto.randomUUID();
+      el.nodeId = takeQuotedNodeId(el, usedIds) ?? crypto.randomUUID();
     }
   }
   return nodes;

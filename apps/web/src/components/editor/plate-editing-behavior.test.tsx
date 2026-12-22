@@ -6,7 +6,7 @@ import { BasicBlocksKit } from "./plugins/basic-blocks-kit";
 import { BasicMarksKit } from "./plugins/basic-marks-kit";
 import { CodeBlockKit } from "./plugins/code-block-kit";
 import { LinkKit } from "./plugins/link-kit";
-import { insertBlock, setBlockType } from "./transforms";
+import { insertBlock, setBlockType, setBlockTypeAtPaths } from "./transforms";
 
 const paragraph = (text: string): TElement => ({
   type: "p",
@@ -142,5 +142,53 @@ describe("blockquotes", () => {
     setBlockType(editor, KEYS.blockquote, { at: [0] });
     expect(shape(editor)).toEqual([{ type: "blockquote", children: ["p"] }]);
     expect(editor.children[0]).not.toHaveProperty("blockId");
+  });
+
+  it("converts every selected block even when a quote is unwrapped first", () => {
+    const editor = createEditor([
+      quote(paragraph("a"), paragraph("b")),
+      paragraph("c"),
+    ]);
+    setBlockTypeAtPaths(editor, "h2", [[0], [1]]);
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["a"] },
+      { type: "h2", children: ["b"] },
+      { type: "h2", children: ["c"] },
+    ]);
+  });
+
+  it("leaves code lines intact when quoting from inside a code block", () => {
+    const value = [
+      {
+        type: "code_block",
+        children: [
+          { type: "code_line", children: [{ text: "x" }] },
+          { type: "code_line", children: [{ text: "y" }] },
+        ],
+      },
+    ];
+    const editor = createEditor(value);
+    setBlockType(editor, KEYS.blockquote);
+    expect(shape(editor)).toEqual([
+      { type: "code_block", children: ["code_line", "code_line"] },
+    ]);
+  });
+
+  it("does not nest a quote when upserting inside an empty one", () => {
+    const editor = createEditor([quote(paragraph(""))]);
+    insertBlock(editor, KEYS.blockquote, { upsert: true });
+    expect(shape(editor)).toEqual([{ type: "blockquote", children: ["p"] }]);
+  });
+
+  it("hands the merge ID back to the block when a quote is removed", () => {
+    const saved = () => [{ ...quote(paragraph("a")), nodeId: "n1" }];
+
+    const toggled = createEditor(saved());
+    setBlockType(toggled, KEYS.blockquote);
+    expect(toggled.children[0]).toMatchObject({ type: "p", nodeId: "n1" });
+
+    const converted = createEditor(saved());
+    setBlockType(converted, "h2", { at: [0] });
+    expect(converted.children[0]).toMatchObject({ type: "h2", nodeId: "n1" });
   });
 });
