@@ -26,5 +26,11 @@ export default defineConfig({
     pool: "forks",
     maxWorkers: 1,
     fileParallelism: false,
+    server: {
+      deps: {
+        // @platejs/math imports KaTeX's stylesheet, which Node cannot load.
+        inline: [/@platejs\/math/],
+      },
+    },
   },
 });

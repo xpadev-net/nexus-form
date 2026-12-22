@@ -1284,11 +1284,10 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
     expect(mocks.limitCalls).toContain(2);
   });
 
-  it("discards and removes waiting validation jobs during cancellation", async () => {
-    const discard = vi.fn().mockResolvedValue(undefined);
+  it("removes waiting validation jobs during cancellation", async () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     const getState = vi.fn().mockResolvedValue("waiting");
-    const getJob = vi.fn().mockResolvedValue({ discard, getState, remove });
+    const getJob = vi.fn().mockResolvedValue({ getState, remove });
     const { getValidationQueue } = await import("../lib/queues");
     vi.mocked(getValidationQueue).mockReturnValue({ getJob } as never);
     mocks.db.select.mockReturnValueOnce(
@@ -1312,16 +1311,14 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
     expect(res.status).toBe(200);
     expect(getValidationQueue).toHaveBeenCalledWith("discord");
     expect(getJob).toHaveBeenCalledWith("job-1");
-    expect(discard).toHaveBeenCalled();
     expect(remove).toHaveBeenCalled();
     expect(mocks.db.update).toHaveBeenCalled();
   });
 
   it("does not remove active validation jobs during cancellation", async () => {
-    const discard = vi.fn().mockResolvedValue(undefined);
     const remove = vi.fn().mockResolvedValue(undefined);
     const getState = vi.fn().mockResolvedValue("active");
-    const getJob = vi.fn().mockResolvedValue({ discard, getState, remove });
+    const getJob = vi.fn().mockResolvedValue({ getState, remove });
     const { getValidationQueue } = await import("../lib/queues");
     vi.mocked(getValidationQueue).mockReturnValue({ getJob } as never);
     mocks.db.select.mockReturnValueOnce(
@@ -1343,12 +1340,11 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(discard).toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(mocks.db.update).toHaveBeenCalled();
   });
 
-  it("still marks validation as cancelled when queue discard fails", async () => {
+  it("still marks validation as cancelled when queue lookup fails", async () => {
     const getJob = vi.fn().mockRejectedValue(new Error("redis unavailable"));
     const { getValidationQueue } = await import("../lib/queues");
     vi.mocked(getValidationQueue).mockReturnValue({ getJob } as never);
@@ -1375,10 +1371,9 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
   });
 
   it("still marks validation as cancelled when queued job removal races with activation", async () => {
-    const discard = vi.fn().mockResolvedValue(undefined);
     const remove = vi.fn().mockRejectedValue(new Error("job active"));
     const getState = vi.fn().mockResolvedValue("waiting");
-    const getJob = vi.fn().mockResolvedValue({ discard, getState, remove });
+    const getJob = vi.fn().mockResolvedValue({ getState, remove });
     const { getValidationQueue } = await import("../lib/queues");
     vi.mocked(getValidationQueue).mockReturnValue({ getJob } as never);
     mocks.db.select.mockReturnValueOnce(
@@ -1434,10 +1429,9 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
   });
 
   it("does not overwrite a validation result completed during cancellation", async () => {
-    const discard = vi.fn().mockResolvedValue(undefined);
     const remove = vi.fn().mockResolvedValue(undefined);
     const getState = vi.fn().mockResolvedValue("waiting");
-    const getJob = vi.fn().mockResolvedValue({ discard, getState, remove });
+    const getJob = vi.fn().mockResolvedValue({ getState, remove });
     const { getValidationQueue } = await import("../lib/queues");
     vi.mocked(getValidationQueue).mockReturnValue({ getJob } as never);
     mocks.db.select
@@ -1466,7 +1460,6 @@ describe("R3-H5 paginates formerly unbounded list endpoints", () => {
     await expect(res.json()).resolves.toEqual({
       error: "Validation result cannot be cancelled in its current status",
     });
-    expect(discard).toHaveBeenCalled();
     expect(remove).toHaveBeenCalled();
     expect(mocks.db.update).toHaveBeenCalled();
   });

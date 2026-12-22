@@ -2027,7 +2027,7 @@ export async function enqueueValidationRevalidations(params: {
   };
 }
 
-async function discardQueuedValidationJob(params: {
+async function removeQueuedValidationJob(params: {
   service: string | null;
   jobId: string | null;
   validationResultId: string;
@@ -2040,7 +2040,6 @@ async function discardQueuedValidationJob(params: {
     const job = await queue.getJob(jobId);
     if (!job) return;
 
-    await job.discard();
     const state = await job.getState();
     if (state === "waiting" || state === "delayed") {
       try {
@@ -2061,7 +2060,7 @@ async function discardQueuedValidationJob(params: {
     }
   } catch (error) {
     logWarn(
-      "Failed to discard queued validation job during cancellation",
+      "Failed to look up queued validation job during cancellation",
       "forms-responses",
       {
         error,
@@ -3590,7 +3589,7 @@ export const formsResponsesRouter = createHonoApp()
         );
       }
 
-      await discardQueuedValidationJob({
+      await removeQueuedValidationJob({
         service: target.service,
         jobId: target.jobId,
         validationResultId,

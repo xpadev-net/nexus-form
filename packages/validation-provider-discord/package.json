@@ -24,13 +24,13 @@
   "dependencies": {
     "@nexus-form/integrations": "workspace:*",
     "p-limit": "^7.3.1",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.16",
     "@types/node": "^24.12.4",
     "tsdown": "^0.22.1",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.0"
+    "vitest": "^4.1.12"
   }
 }

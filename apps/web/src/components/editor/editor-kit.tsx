@@ -1,5 +1,4 @@
 import { TrailingBlockPlugin } from "platejs";
-import { AutoformatKit } from "./plugins/autoformat-kit";
 import { BlockMenuKit } from "./plugins/block-menu-kit";
 import { BlockPlaceholderKit } from "./plugins/block-placeholder-kit";
 import { CommentKit } from "./plugins/comment-kit";
@@ -20,7 +19,6 @@ export const EditorKit = [
 
   // Editing features
   ...SlashKit,
-  ...AutoformatKit,
   ...CursorOverlayKit,
   ...BlockMenuKit,
   ...DndKit,

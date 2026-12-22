@@ -72,6 +72,11 @@ const insertInlineMap: Record<
   [KEYS.link]: (editor) => triggerFloatingLink(editor, { focused: true }),
 };
 
+const createBlockquote = (editor: PlateEditor): TElement => ({
+  type: KEYS.blockquote,
+  children: [editor.api.create.block({ type: KEYS.p })],
+});
+
 type InsertBlockOptions = {
   upsert?: boolean;
 };
@@ -101,13 +106,22 @@ export const insertBlock = (
     if (type in insertBlockMap) {
       insertBlockMap[type]?.(editor, type);
     } else {
-      editor.tf.insertNodes(editor.api.create.block({ type }), {
-        at: PathApi.next(path),
-        select: true,
-      });
+      editor.tf.insertNodes(
+        type === KEYS.blockquote
+          ? createBlockquote(editor)
+          : editor.api.create.block({ type }),
+        {
+          at: PathApi.next(path),
+          select: true,
+        },
+      );
     }
 
-    if (!isSameBlockType) {
+    if (type === KEYS.blockquote) {
+      // The cursor is now inside the quote, so the block it replaces is no
+      // longer the previous sibling of the selected block.
+      if (isCurrentBlockEmpty) editor.tf.removeNodes({ at: path });
+    } else if (!isSameBlockType) {
       editor.tf.removeNodes({ previousEmptyBlock: true });
     }
   });
@@ -171,6 +185,8 @@ const setBlockMap: Record<
   [KEYS.ul]: setList,
   [ACTION_THREE_COLUMNS]: (editor) => toggleColumnGroup(editor, { columns: 3 }),
   [KEYS.codeBlock]: (editor) => toggleCodeBlock(editor),
+  [KEYS.blockquote]: (editor) =>
+    editor.tf.toggleBlock(KEYS.blockquote, { wrap: true }),
   ...Object.fromEntries(
     FORM_QUESTION_TYPES.map((type) => [type, setFormBlock]),
   ),
@@ -180,9 +196,27 @@ const setBlockMap: Record<
 // ignores the per-node `entry` argument.  These must only be invoked once
 // regardless of how many blocks are selected.
 const TOGGLE_BLOCK_TYPES = new Set<string>([
+  KEYS.blockquote,
   KEYS.codeBlock,
   ACTION_THREE_COLUMNS,
 ]);
+
+// Blockquotes are containers, so turning a block at a known path into (or out
+// of) a quote has to change the tree instead of only the node type.
+const setBlockquoteAt = (
+  editor: PlateEditor,
+  [node, path]: NodeEntry<TElement>,
+) => {
+  if (node.type === KEYS.blockquote) return;
+
+  if (isFormQuestionType(node.type)) {
+    // Question labels are already block children, which is the quote shape.
+    editor.tf.setNodes({ type: KEYS.blockquote }, { at: path });
+    return;
+  }
+
+  editor.tf.wrapNodes({ type: KEYS.blockquote, children: [] }, { at: path });
+};
 
 export const setBlockType = (
   editor: PlateEditor,
@@ -222,6 +256,28 @@ export const setBlockType = (
       const entry = editor.api.node<TElement>(at);
 
       if (entry) {
+        const [node] = entry;
+
+        if (type === KEYS.blockquote) {
+          cleanupEntry(entry);
+          setBlockquoteAt(editor, entry);
+
+          return;
+        }
+
+        if (node.type === KEYS.blockquote) {
+          const childCount = node.children.length;
+          editor.tf.unwrapNodes({ at, match: (n) => n === node });
+
+          for (let index = 0; index < childCount; index++) {
+            const childPath = [...at.slice(0, -1), (at.at(-1) ?? 0) + index];
+            const child = editor.api.node<TElement>(childPath);
+            if (child) setEntry(child);
+          }
+
+          return;
+        }
+
         setEntry(entry);
 
         return;
