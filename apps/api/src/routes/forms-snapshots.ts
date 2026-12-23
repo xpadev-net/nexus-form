@@ -4,6 +4,7 @@ import { formSnapshot } from "@nexus-form/database/schema";
 import { NO_CHANGES_TO_PUBLISH_CODE } from "@nexus-form/shared";
 import { and, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
+import { flushCollabDocument } from "../lib/collab/connections";
 import {
   paginationMetadata,
   paginationQuerySchema,
@@ -370,6 +371,7 @@ export const formsSnapshotsRouter = createHonoApp()
       if (!auth) return c.json(errorResponse("Unauthorized"), 401);
       const { changeLog } = c.req.valid("json");
       try {
+        await flushCollabDocument(formId);
         const result = await publishSnapshot(
           formId,
           resolveAuditUserId(auth.user_id),

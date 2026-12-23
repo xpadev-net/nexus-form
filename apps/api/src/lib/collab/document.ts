@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { ensureNodeIds, validatePlateContent } from "@nexus-form/shared";
+import { removeNestedQuestionsFromPlateContent } from "@nexus-form/shared/plate-content";
 import { slateNodesToInsertDelta, yTextToSlateElement } from "@slate-yjs/core";
 import * as Y from "yjs";
 
@@ -43,18 +44,20 @@ export function readContent(doc: Y.Doc): unknown[] {
 
 /** 履歴を残したまま本文を差し替える(古いクライアントが再接続しても重複しない) */
 function replaceContent(doc: Y.Doc, plateContent: string | null): void {
-  const nodes = parseNodes(plateContent);
+  const parsed = parseNodes(plateContent);
+  // 空のドキュメントはエディタで入力できないため、段落を 1 つ置く
+  const nodes = parsed.length
+    ? parsed
+    : [{ type: "p", children: [{ text: "" }] }];
   const text = doc.get(CONTENT_KEY, Y.XmlText);
   doc.transact(() => {
     if (text.length > 0) text.delete(0, text.length);
-    if (nodes.length > 0) {
-      // parseNodes が Plate の要素であることを検証している
-      text.applyDelta(
-        slateNodesToInsertDelta(
-          nodes as Parameters<typeof slateNodesToInsertDelta>[0],
-        ),
-      );
-    }
+    // parseNodes が Plate の要素であることを検証している
+    text.applyDelta(
+      slateNodesToInsertDelta(
+        nodes as Parameters<typeof slateNodesToInsertDelta>[0],
+      ),
+    );
   });
 }
 
@@ -96,7 +99,8 @@ export function storeDocument(
     return { state: encode(doc), contentVersion: row.plateContentVersion };
   }
 
-  const nodes = readContent(doc);
+  // 貼り付けなどで入れ子になった質問は、保存する本文から取り除く
+  const nodes = removeNestedQuestionsFromPlateContent(readContent(doc));
   ensureNodeIds(nodes);
   const plateContent = JSON.stringify(nodes);
   const state = encode(doc);

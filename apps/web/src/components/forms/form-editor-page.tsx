@@ -9,7 +9,6 @@ import { FormNotFoundPage } from "@/components/forms/form-not-found-page";
 import { FormResponsesContent } from "@/components/forms/form-responses-page";
 import { FormSharingSection } from "@/components/forms/form-sharing-section";
 import { FormValidationRulesPage } from "@/components/forms/form-validation-rules-page";
-import { PlateConflictBanner } from "@/components/forms/plate-conflict-banner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 
 export function FormEditorPage() {
@@ -69,22 +68,21 @@ export function FormEditorPage() {
         onResetSuccess={model.refetchContent}
       />
 
-      <TabsContent value="editor" className="space-y-4">
-        {model.conflictState && (
-          <PlateConflictBanner
-            conflicts={model.conflictState.result.conflicts}
-            resolutions={model.conflictResolutions}
-            onResolutionChange={model.setConflictResolutions}
-            onResolve={model.resolveConflicts}
-            onDismiss={model.dismissConflict}
-            isMerging={model.isMerging}
-          />
-        )}
+      {/* タブを切り替えても接続を保つ */}
+      <TabsContent
+        value="editor"
+        className="space-y-4"
+        forceMount
+        hidden={model.activeTab !== "editor"}
+      >
         <section className="rounded-lg border bg-card shadow-sm">
           <PlateEditor
-            key={model.canEditForm ? "editable" : "read-only"}
-            value={model.draftContent ?? model.plateContent}
+            key={`${id}-${model.canEditForm ? "editable" : "read-only"}`}
+            formId={id}
+            shareToken={model.shareToken}
+            userName={model.userName}
             onChange={model.handleContentChange}
+            onSavingChange={model.handleSavingChange}
             readOnly={!model.canEditForm}
           />
         </section>
@@ -96,7 +94,7 @@ export function FormEditorPage() {
           publicId={model.formData?.publicId}
           formTitle={model.formData?.title ?? "フォーム"}
           formDescription={model.formData?.description ?? undefined}
-          plateContent={model.draftContent ?? model.plateContent}
+          plateContent={model.draftContent}
           isArchived={model.formStatus === "ARCHIVED"}
           archiveLoading={model.isArchivePending}
           duplicateLoading={model.isDuplicatePending}
@@ -112,7 +110,7 @@ export function FormEditorPage() {
           <section className="rounded-lg border bg-card p-6 shadow-sm">
             <FormValidationRulesPage
               formId={id}
-              plateContent={model.plateContent}
+              plateContent={model.draftContent}
             />
           </section>
         </TabsContent>
@@ -123,7 +121,7 @@ export function FormEditorPage() {
           <section className="rounded-lg border bg-card p-6 shadow-sm">
             <FormSharingSection
               formId={id}
-              plateContent={model.plateContent}
+              plateContent={model.draftContent}
               publicId={model.formData?.publicId}
             />
           </section>

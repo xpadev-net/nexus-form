@@ -2,7 +2,7 @@
 
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlateSectionContext } from "@/hooks/forms/use-plate-section-context";
 import { SectionTransitionEditor } from "../ui/form-question-nodes/editor-controls";
 import { PlateEditorInternal } from "./plate-editor-internal";
@@ -49,6 +49,33 @@ const editorHarness = vi.hoisted(
         | undefined;
     },
 );
+
+const collabHarness = vi.hoisted(() => {
+  const yjs = { init: vi.fn(async () => {}), destroy: vi.fn() };
+  return {
+    yjs,
+    editor: {
+      getApi: () => ({ yjs }),
+      getOptions: () => ({ _providers: [] }),
+    },
+    options: undefined as
+      | { onSyncChange: (event: { isSynced: boolean }) => void }
+      | undefined,
+  };
+});
+
+vi.mock("@platejs/yjs/react", () => ({
+  YjsPlugin: {
+    configure: ({ options }: { options: typeof collabHarness.options }) => {
+      collabHarness.options = options;
+      return "yjs-plugin";
+    },
+  },
+}));
+
+vi.mock("@/components/editor/remote-cursors", () => ({
+  RemoteCursors: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
 
 const elementHarness = vi.hoisted(
   () =>
@@ -101,11 +128,7 @@ vi.mock("platejs/react", () => ({
   },
   usePlateEditor: (options: { plugins?: unknown[] }) => {
     editorOptions.current = options;
-    return {
-      tf: {
-        setValue: vi.fn(),
-      },
-    };
+    return collabHarness.editor;
   },
   useEditorRef: () => editorHarness.current,
   useElement: () => elementHarness.current,
@@ -307,15 +330,57 @@ function renderSectionTransitionEditor(defaultAction?: {
   return { container, root, setNodes };
 }
 
-describe("PlateEditorInternal", () => {
-  it("serializes editor changes with the save sanitizer before autosave", () => {
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    const onChange = vi.fn();
+async function renderEditor(readOnly = false) {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onChange = vi.fn();
 
-    act(() => {
-      root.render(<PlateEditorInternal value="[]" onChange={onChange} />);
+  await act(async () => {
+    root.render(
+      <PlateEditorInternal
+        formId="form-1"
+        userName="テストユーザー"
+        onChange={onChange}
+        onSavingChange={() => {}}
+        readOnly={readOnly}
+      />,
+    );
+  });
+  // 接続の開始は次のタスクに遅らせている
+  await act(() => new Promise((resolve) => window.setTimeout(resolve, 0)));
+
+  return { container, root, onChange };
+}
+
+const sync = () => {
+  act(() => {
+    collabHarness.options?.onSyncChange({ isSynced: true });
+  });
+};
+
+describe("PlateEditorInternal", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("shows the document only after it has synced", async () => {
+    const { container, root } = await renderEditor();
+
+    expect(container.querySelector("[data-testid='editor']")).toBeNull();
+    sync();
+    expect(container.querySelector("[data-testid='editor']")).not.toBeNull();
+    expect(collabHarness.yjs.init).toHaveBeenCalledWith({
+      id: "form-1",
+      value: null,
     });
+
+    act(() => root.unmount());
+    expect(collabHarness.yjs.destroy).toHaveBeenCalled();
+  });
+
+  it("serializes editor changes with the save sanitizer", async () => {
+    const { root, onChange } = await renderEditor();
+    sync();
 
     act(() => {
       plateChangeHandler.current?.({
@@ -349,40 +414,23 @@ describe("PlateEditorInternal", () => {
       { type: "p", children: [{ text: "After" }] },
     ]);
 
-    act(() => {
-      root.unmount();
-    });
+    act(() => root.unmount());
   });
 
-  it("does not emit autosave changes when read-only", () => {
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    const onChange = vi.fn();
-
-    act(() => {
-      root.render(
-        <PlateEditorInternal value="[]" onChange={onChange} readOnly />,
-      );
-    });
+  it("renders viewers with the read-only kit", async () => {
+    const { container, root } = await renderEditor(true);
 
     expect(
       container
         .querySelector("[data-testid='plate-root']")
         ?.getAttribute("data-read-only"),
     ).toBe("true");
-    expect(editorOptions.current?.plugins).toEqual(["viewer-plugin"]);
+    expect(editorOptions.current?.plugins).toEqual([
+      "viewer-plugin",
+      "yjs-plugin",
+    ]);
 
-    act(() => {
-      plateChangeHandler.current?.({
-        value: [{ type: "p", children: [{ text: "Blocked" }] }],
-      });
-    });
-
-    expect(onChange).not.toHaveBeenCalled();
-
-    act(() => {
-      root.unmount();
-    });
+    act(() => root.unmount());
   });
 });
 

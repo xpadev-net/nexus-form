@@ -10,24 +10,17 @@ import { NetworkError } from "@/lib/fetch-json";
 import { buildPublicFormUrl } from "@/lib/forms/public-url";
 import { FormEditorPage } from "./form-editor-page";
 
-const {
-  autosaveOptionsMock,
-  hasUnsavedLocalEditsMock,
-  toastErrorMock,
-  toastInfoMock,
-  toastSuccessMock,
-} = vi.hoisted(() => ({
-  autosaveOptionsMock: vi.fn(),
-  hasUnsavedLocalEditsMock: vi.fn(() => false),
-  toastErrorMock: vi.fn(),
-  toastInfoMock: vi.fn(),
-  toastSuccessMock: vi.fn(),
-}));
+const { editorPropsMock, toastErrorMock, toastInfoMock, toastSuccessMock } =
+  vi.hoisted(() => ({
+    editorPropsMock: vi.fn(),
+    toastErrorMock: vi.fn(),
+    toastInfoMock: vi.fn(),
+    toastSuccessMock: vi.fn(),
+  }));
 
 let searchTab: string | undefined;
 let searchShareToken: string | undefined;
 const navigateMock = vi.fn();
-const snapshotEditorToDraftMock = vi.fn();
 type QueryState = {
   data?: unknown;
   error?: unknown;
@@ -150,25 +143,6 @@ vi.mock("@tanstack/react-query", () => ({
   }),
 }));
 
-vi.mock("@/hooks/forms/use-form-content-autosave", () => ({
-  useFormContentAutosave: (options: { enabled?: boolean }) => {
-    autosaveOptionsMock(options);
-    return {
-      conflictResolutions: {},
-      conflictState: null,
-      dismissConflict: vi.fn(),
-      draftContent: "[]",
-      handleContentChange: vi.fn(),
-      hasUnsavedLocalEdits: hasUnsavedLocalEditsMock,
-      isMerging: false,
-      isSaving: false,
-      resolveConflicts: vi.fn(),
-      setConflictResolutions: vi.fn(),
-      snapshotEditorToDraft: () => snapshotEditorToDraftMock(),
-    };
-  },
-}));
-
 vi.mock("@/components/ui/tabs", async () => {
   const React = await import("react");
   const TabContext = React.createContext<{
@@ -225,12 +199,22 @@ vi.mock("@/components/ui/tabs", async () => {
 });
 
 vi.mock("@/components/editor/plate-editor", () => ({
-  PlateEditor: ({ readOnly }: { readOnly?: boolean }) => (
-    <div
-      data-read-only={readOnly ? "true" : "false"}
-      data-testid="plate-editor"
-    />
-  ),
+  PlateEditor: (props: {
+    readOnly?: boolean;
+    onSavingChange: (isSaving: boolean) => void;
+  }) => {
+    editorPropsMock(props);
+    return (
+      <div
+        data-read-only={props.readOnly ? "true" : "false"}
+        data-testid="plate-editor"
+      />
+    );
+  },
+}));
+
+vi.mock("@/hooks/auth/use-auth", () => ({
+  useAuth: () => ({ session: { data: { user: { name: "テストユーザー" } } } }),
 }));
 
 vi.mock("@/components/forms/form-responses-page", () => ({
@@ -340,9 +324,6 @@ vi.mock("@/components/forms/form-validation-output-export-settings", () => ({
 }));
 vi.mock("@/components/forms/google-sheets-integration", () => ({
   GoogleSheetsIntegration: () => null,
-}));
-vi.mock("@/components/forms/plate-conflict-banner", () => ({
-  PlateConflictBanner: () => null,
 }));
 vi.mock("@/components/forms/schedule-manager", () => ({
   ScheduleManager: () => null,
@@ -468,10 +449,7 @@ describe("FormEditorPage tab synchronization", () => {
       isLoading: false,
     };
     navigateMock.mockClear();
-    autosaveOptionsMock.mockClear();
-    hasUnsavedLocalEditsMock.mockReset();
-    hasUnsavedLocalEditsMock.mockReturnValue(false);
-    snapshotEditorToDraftMock.mockClear();
+    editorPropsMock.mockClear();
     toastErrorMock.mockReset();
     toastInfoMock.mockReset();
     toastSuccessMock.mockReset();
@@ -569,47 +547,40 @@ describe("FormEditorPage tab synchronization", () => {
     act(() => root.unmount());
   });
 
-  it("prevents browser unload while autosave reports unsaved local edits", () => {
-    hasUnsavedLocalEditsMock.mockReturnValue(true);
+  it.each([
+    { isSaving: true, prevented: true },
+    { isSaving: false, prevented: false },
+  ])("warns before unload only while changes are unsent ($isSaving)", ({
+    isSaving,
+    prevented,
+  }) => {
     const container = document.createElement("div");
     const root = renderPage(container);
+    act(() => {
+      editorPropsMock.mock.lastCall?.[0].onSavingChange(isSaving);
+    });
 
     const event = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(event);
 
-    expect(event.defaultPrevented).toBe(true);
-    expect(hasUnsavedLocalEditsMock).toHaveBeenCalled();
-
-    act(() => root.unmount());
-  });
-
-  it("does not prevent browser unload after local edits are saved", () => {
-    hasUnsavedLocalEditsMock.mockReturnValue(false);
-    const container = document.createElement("div");
-    const root = renderPage(container);
-
-    const event = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(event);
-
-    expect(event.defaultPrevented).toBe(false);
-    expect(hasUnsavedLocalEditsMock).toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(prevented);
 
     act(() => root.unmount());
   });
 
   it("removes the browser unload listener when the editor page unmounts", () => {
-    hasUnsavedLocalEditsMock.mockReturnValue(true);
     const container = document.createElement("div");
     const root = renderPage(container);
+    act(() => {
+      editorPropsMock.mock.lastCall?.[0].onSavingChange(true);
+    });
 
     act(() => root.unmount());
-    hasUnsavedLocalEditsMock.mockClear();
 
     const event = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(false);
-    expect(hasUnsavedLocalEditsMock).not.toHaveBeenCalled();
   });
 
   it("navigates instead of mutating local state when a tab is clicked", () => {
@@ -671,9 +642,6 @@ describe("FormEditorPage tab synchronization", () => {
     expect(validationButton?.disabled).toBe(true);
     expect(sharingButton?.disabled).toBe(true);
     expect(responsesButton?.disabled).toBe(false);
-    expect(autosaveOptionsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: false }),
-    );
     expect(container.textContent).not.toContain("フォーム管理");
 
     act(() => root.unmount());
@@ -731,9 +699,6 @@ describe("FormEditorPage tab synchronization", () => {
       container.querySelectorAll("button"),
     ).find((button) => button.textContent?.includes("設定"));
     expect(settingsButton?.disabled).toBe(false);
-    expect(autosaveOptionsMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ enabled: true }),
-    );
 
     act(() => root.unmount());
   });
@@ -777,18 +742,6 @@ describe("FormEditorPage tab synchronization", () => {
     expect(publicLink?.getAttribute("aria-label")).toBe(
       `公開フォームを開く: ${buildPublicFormUrl("public-1")}`,
     );
-
-    act(() => root.unmount());
-  });
-
-  it("snapshots editor draft when URL-driven navigation leaves the editor tab", () => {
-    const container = document.createElement("div");
-    const root = renderPage(container);
-
-    searchTab = "settings";
-    rerenderPage(root);
-
-    expect(snapshotEditorToDraftMock).toHaveBeenCalledTimes(1);
 
     act(() => root.unmount());
   });
@@ -886,17 +839,6 @@ describe("FormEditorPage tab synchronization", () => {
     expect(
       container.querySelector("[data-testid='appearance-settings']"),
     ).not.toBeNull();
-
-    act(() => root.unmount());
-  });
-
-  it("does not snapshot editor draft for same-tab rerenders", () => {
-    const container = document.createElement("div");
-    const root = renderPage(container);
-
-    rerenderPage(root);
-
-    expect(snapshotEditorToDraftMock).not.toHaveBeenCalled();
 
     act(() => root.unmount());
   });

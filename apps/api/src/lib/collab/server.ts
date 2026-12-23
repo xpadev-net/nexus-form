@@ -9,7 +9,7 @@ import { getRedisClient } from "../cache/redis-client";
 import { logError } from "../logger";
 import { publishEditorEvent } from "../redis-publisher";
 import { resolveCollabAccess } from "./authorize";
-import { COLLAB_REVOKED_CHANNEL, registerCollabCloser } from "./connections";
+import { COLLAB_REVOKED_CHANNEL, registerCollabHandlers } from "./connections";
 import { findOutdatedDocuments, syncCollabDocument } from "./persistence";
 
 export const COLLAB_PATH = "/api/collab";
@@ -95,7 +95,19 @@ export function startCollabServer(
       await store(documentName, document);
     },
   });
-  registerCollabCloser((formId) => hocuspocus.closeConnections(formId));
+  registerCollabHandlers({
+    close: (formId) => hocuspocus.closeConnections(formId),
+    async flush(formId) {
+      // Redis がなければ、このプロセスで開いていないドキュメントに変更はない
+      if (!redis && !hocuspocus.documents.has(formId)) return;
+      const direct = await hocuspocus.openDirectConnection(formId);
+      try {
+        if (direct.document) await store(formId, direct.document);
+      } finally {
+        await direct.disconnect();
+      }
+    },
+  });
 
   // 別のインスタンスで行われた権限の剥奪を受け取る
   const subscriber = redis?.duplicate();
@@ -173,7 +185,7 @@ export function startCollabServer(
   return {
     /** 接続を閉じ、未保存の変更を書き出す */
     async destroy(): Promise<void> {
-      registerCollabCloser(undefined);
+      registerCollabHandlers(undefined);
       clearInterval(outdatedCheck);
       await subscriber?.quit().catch(() => undefined);
       sockets.close();
