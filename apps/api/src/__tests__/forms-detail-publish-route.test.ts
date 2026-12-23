@@ -331,7 +331,38 @@ describe("POST /:id/publish", () => {
 });
 
 describe("POST /:id/unarchive", () => {
+  const lockedStatus = vi.fn();
+
+  beforeEach(async () => {
+    const { db } = await import("@nexus-form/database");
+    vi.mocked(db.transaction).mockImplementation(async (callback) =>
+      callback({
+        select: () => ({
+          from: () => ({
+            where: () => ({ for: () => ({ limit: lockedStatus }) }),
+          }),
+        }),
+        update: () => ({ set: mocks.updateSet }),
+      } as never),
+    );
+  });
+
+  it("leaves a form that is no longer archived untouched", async () => {
+    vi.clearAllMocks();
+    lockedStatus.mockResolvedValue([{ status: "PUBLISHED" }]);
+    const { formsDetailRouter } = await import("../routes/forms-detail");
+
+    const response = await formsDetailRouter.request("/form-1/unarchive", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.updateSet).not.toHaveBeenCalled();
+    expect(mocks.cancelDueSchedulesInTransaction).not.toHaveBeenCalled();
+  });
+
   it("cancels overdue schedules after locking the form, in one transaction", async () => {
+    lockedStatus.mockResolvedValue([{ status: "ARCHIVED" }]);
     vi.resetModules();
     vi.clearAllMocks();
     const events: string[] = [];

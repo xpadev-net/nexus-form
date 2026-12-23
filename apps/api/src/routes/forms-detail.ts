@@ -442,6 +442,15 @@ export const formsDetailRouter = createHonoApp()
     async (c) => {
       const id = c.req.param("id");
       await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select({ status: form.status })
+          .from(form)
+          .where(eq(form.id, id))
+          .for("update")
+          .limit(1);
+        // A repeated restore (e.g. from a stale tab) must not touch a form that
+        // is already back in use.
+        if (current?.status !== "ARCHIVED") return;
         await tx.update(form).set({ status: "DRAFT" }).where(eq(form.id, id));
         // Schedules that came due while the form was archived must not fire
         // (and republish the form) as soon as it is unarchived.
