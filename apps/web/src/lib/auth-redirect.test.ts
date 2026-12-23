@@ -44,8 +44,9 @@ describe("auth redirect sanitization", () => {
     "/ /evil.com",
     "/forms?next=//evil.com",
   ])("keeps %j on this origin", (value) => {
-    const target = getAuthRedirect(value);
-    expect(new URL(target, "https://app.example").origin).toBe(
+    const target = sanitizeAuthRedirect(value);
+    expect(target).toBeDefined();
+    expect(new URL(String(target), "https://app.example").origin).toBe(
       "https://app.example",
     );
   });
