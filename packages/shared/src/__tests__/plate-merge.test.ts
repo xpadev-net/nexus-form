@@ -60,7 +60,49 @@ describe("ensureNodeIds", () => {
     ];
     ensureNodeIds(nodes);
     expect(nodes[0]?.nodeId).toBe("n1");
-    expect((nodes[0]?.children as Children)[0]).not.toHaveProperty("nodeId");
+    expect((nodes[0]?.children as Children)[0]).toHaveProperty("nodeId", "n1");
+  });
+
+  it("shares the ID of a saved quote with its first block", () => {
+    const nodes: Node[] = [
+      { type: "blockquote", nodeId: "n1", children: [p("x", "a")] },
+    ];
+    ensureNodeIds(nodes);
+    expect((nodes[0]?.children as Children)[0]).toHaveProperty("nodeId", "n1");
+  });
+
+  it("gives a new ID to a block that repeats an earlier one", () => {
+    const nodes: Node[] = [p("n1", "a"), p("n1", "b")];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).toBe("n1");
+    expect(nodes[1]?.nodeId).toBe("n1~2");
+  });
+
+  it("does not lengthen an ID each time a numbered block repeats", () => {
+    const nodes: Node[] = [p("n1~2", "a"), p("n1~2", "b")];
+    ensureNodeIds(nodes);
+    expect(nodes[1]?.nodeId).toBe("n1~3");
+  });
+
+  it("keeps both blocks when merging copies that repeat an ID", () => {
+    const base = [p("n1", "a"), p("n1", "b")];
+    const result = mergePlateContent(base, base, base);
+    expect(result.conflicts).toEqual([]);
+    expect(result.merged).toHaveLength(2);
+  });
+
+  it("shares the ID of a quote with every level nested inside it", () => {
+    const nodes: Node[] = [
+      {
+        type: "blockquote",
+        nodeId: "n1",
+        children: [{ type: "blockquote", children: [p("x", "a")] }],
+      },
+    ];
+    ensureNodeIds(nodes);
+    const inner = (nodes[0]?.children as Children)[0];
+    expect(inner).toHaveProperty("nodeId", "n1");
+    expect((inner?.children as Children)[0]).toHaveProperty("nodeId", "n1");
   });
 
   it("does not reuse an ID that another top-level node already has", () => {

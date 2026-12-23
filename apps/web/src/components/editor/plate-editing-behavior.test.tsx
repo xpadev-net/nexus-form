@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
+import { ensureNodeIds } from "@nexus-form/shared";
 import { KEYS, type TElement, type Value } from "platejs";
 import { createPlateEditor } from "platejs/react";
 import { describe, expect, it } from "vitest";
+import { sanitizeFormPlateContentForSave } from "@/lib/rich-text";
 import { BasicBlocksKit } from "./plugins/basic-blocks-kit";
 import { BasicMarksKit } from "./plugins/basic-marks-kit";
 import { CodeBlockKit } from "./plugins/code-block-kit";
 import { LinkKit } from "./plugins/link-kit";
+import { syncNodeIds } from "./sync-node-ids";
 import { insertBlock, setBlockType, setBlockTypeAtPaths } from "./transforms";
 
 const paragraph = (text: string): TElement => ({
@@ -180,15 +183,198 @@ describe("blockquotes", () => {
     expect(shape(editor)).toEqual([{ type: "blockquote", children: ["p"] }]);
   });
 
-  it("hands the merge ID back to the block when a quote is removed", () => {
-    const saved = () => [{ ...quote(paragraph("a")), nodeId: "n1" }];
+  // Content reaches the editor through ensureNodeIds, as in the autosave hook.
+  const savedQuote = (...children: TElement[]): Value => {
+    const value: Value = [{ ...quote(...children), nodeId: "n1" }];
+    ensureNodeIds(value);
+    return value;
+  };
 
-    const toggled = createEditor(saved());
-    setBlockType(toggled, KEYS.blockquote);
-    expect(toggled.children[0]).toMatchObject({ type: "p", nodeId: "n1" });
+  it("unwraps a saved multi-paragraph quote without touching the next block", () => {
+    const editor = createEditor([
+      ...savedQuote(paragraph("a"), paragraph("b")),
+      paragraph("c"),
+    ]);
+    setBlockType(editor, "h2", { at: [0] });
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["a"] },
+      { type: "h2", children: ["b"] },
+      { type: "p", children: ["c"] },
+    ]);
+    expect(editor.children[0]).toMatchObject({ nodeId: "n1" });
+  });
 
-    const converted = createEditor(saved());
-    setBlockType(converted, "h2", { at: [0] });
-    expect(converted.children[0]).toMatchObject({ type: "h2", nodeId: "n1" });
+  it.each([
+    [
+      "the quote toggle",
+      (editor: ReturnType<typeof createEditor>) =>
+        setBlockType(editor, KEYS.blockquote),
+    ],
+    [
+      "backspace at its start",
+      (editor: ReturnType<typeof createEditor>) => {
+        editor.tf.select({ path: [0, 0, 0], offset: 0 });
+        editor.tf.deleteBackward("character");
+      },
+    ],
+    [
+      "turning it into a heading",
+      (editor: ReturnType<typeof createEditor>) => setBlockType(editor, "h2"),
+    ],
+    [
+      "the block menu",
+      (editor: ReturnType<typeof createEditor>) =>
+        setBlockTypeAtPaths(editor, "h2", [[0]]),
+    ],
+  ])("keeps the merge ID when a quote is removed by %s", (_, remove) => {
+    const editor = createEditor(savedQuote(paragraph("a")));
+    remove(editor);
+    expect(editor.children[0]?.type).not.toBe("blockquote");
+    expect(editor.children[0]).toMatchObject({ nodeId: "n1" });
+  });
+
+  it("turns the whole quote around the cursor into the chosen type", () => {
+    const editor = createEditor([
+      quote(paragraph("a"), paragraph("b")),
+      paragraph("c"),
+    ]);
+    editor.tf.select({ path: [0, 0, 0], offset: 0 });
+    setBlockType(editor, "h2");
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["a"] },
+      { type: "h2", children: ["b"] },
+      { type: "p", children: ["c"] },
+    ]);
+  });
+
+  it.each([
+    [
+      "the toolbar",
+      (editor: ReturnType<typeof createEditor>) => setBlockType(editor, "h2"),
+      "h2",
+    ],
+    [
+      "the block menu",
+      (editor: ReturnType<typeof createEditor>) =>
+        setBlockTypeAtPaths(editor, "h2", [[0]]),
+      "h2",
+    ],
+    [
+      "the quote toggle",
+      (editor: ReturnType<typeof createEditor>) =>
+        setBlockType(editor, KEYS.blockquote),
+      "p",
+    ],
+    [
+      "backspace at its start",
+      (editor: ReturnType<typeof createEditor>) => {
+        editor.tf.select({ path: [0, 0], offset: 0 });
+        editor.tf.deleteBackward("character");
+      },
+      "p",
+    ],
+  ])("keeps the text of a legacy quote converted by %s", (_, convert, result) => {
+    const editor = createEditor([
+      { type: KEYS.blockquote, children: [{ text: "legacy" }] },
+    ]);
+    convert(editor);
+    expect(shape(editor)).toEqual([{ type: result, children: ["legacy"] }]);
+  });
+
+  it("keeps the cursor in place when a quote is converted", () => {
+    const editor = createEditor([quote(paragraph("ab"), paragraph("cd"))]);
+    editor.tf.select({ path: [0, 0, 0], offset: 1 });
+    setBlockType(editor, "h2");
+    type(editor, "X");
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["aXb"] },
+      { type: "h2", children: ["cd"] },
+    ]);
+  });
+
+  const legacy = (text: string): TElement => ({
+    type: KEYS.blockquote,
+    children: [{ text }],
+  });
+
+  it.each([
+    ["a paragraph and a legacy quote", [paragraph("a"), legacy("b")]],
+    ["two legacy quotes", [legacy("a"), legacy("b")]],
+    ["a quote and a legacy quote", [quote(paragraph("a")), legacy("b")]],
+  ])("keeps the text when toggling the quote over %s", (_, value) => {
+    const editor = createEditor(value);
+    editor.tf.select({
+      anchor: editor.api.start([]) ?? { path: [0, 0], offset: 0 },
+      focus: editor.api.end([]) ?? { path: [1, 0], offset: 1 },
+    });
+    setBlockType(editor, KEYS.blockquote);
+    expect(editor.api.string([])).toBe("ab");
+  });
+
+  it("takes over new merge IDs while a slash command is open", () => {
+    const editor = createEditor([paragraph("ab")]);
+    editor.tf.insertNodes(
+      { type: KEYS.slashInput, children: [{ text: "" }] },
+      { at: [0, 1] },
+    );
+    const saved = sanitizeFormPlateContentForSave(
+      structuredClone(editor.children),
+    ) as Value;
+    ensureNodeIds(saved);
+    expect(syncNodeIds(editor, saved)).toBe(true);
+    expect(editor.children[0]?.nodeId).toBe(saved[0]?.nodeId);
+  });
+
+  it("takes over new merge IDs without moving the cursor", () => {
+    const editor = createEditor([quote(paragraph("ab"))]);
+    editor.tf.select({ path: [0, 0, 0], offset: 1 });
+    const saved: Value = structuredClone(editor.children);
+    ensureNodeIds(saved);
+    expect(syncNodeIds(editor, saved)).toBe(true);
+    expect(editor.children).toEqual(saved);
+    expect(editor.selection?.anchor).toEqual({ path: [0, 0, 0], offset: 1 });
+    expect(syncNodeIds(editor, [paragraph("other")])).toBe(false);
+  });
+
+  it("removes nested quotes when a quote is turned into another type", () => {
+    const editor = createEditor([
+      quote(quote(paragraph("a"), paragraph("b"))),
+      paragraph("c"),
+    ]);
+    setBlockTypeAtPaths(editor, "h2", [[0], [1]]);
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["a"] },
+      { type: "h2", children: ["b"] },
+      { type: "h2", children: ["c"] },
+    ]);
+  });
+
+  it("converts a quote once when blocks inside it are selected", () => {
+    const editor = createEditor([quote(paragraph("a"), paragraph("b"))]);
+    setBlockTypeAtPaths(editor, "h2", [
+      [0, 0],
+      [0, 1],
+    ]);
+    expect(shape(editor)).toEqual([
+      { type: "h2", children: ["a"] },
+      { type: "h2", children: ["b"] },
+    ]);
+  });
+
+  it("does not nest quotes when a quoted block is turned into a quote", () => {
+    const editor = createEditor([quote(paragraph("a"))]);
+    setBlockTypeAtPaths(editor, KEYS.blockquote, [[0, 0]]);
+    expect(shape(editor)).toEqual([{ type: "blockquote", children: ["p"] }]);
+  });
+
+  it.each(["# ", "---"])("keeps %j as text inside a code block", (input) => {
+    const editor = createEditor([
+      {
+        type: "code_block",
+        children: [{ type: "code_line", children: [{ text: "" }] }],
+      },
+    ]);
+    type(editor, input);
+    expect(editor.api.string([])).toBe(input);
   });
 });

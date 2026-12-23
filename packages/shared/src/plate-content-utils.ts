@@ -610,54 +610,88 @@ function validatePlateNodeTree(
   return true;
 }
 
-function takeQuotedNodeId(
+function getNodeIdString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function getQuotedBlock(
   node: Record<string, unknown>,
-  usedIds: Set<unknown>,
-): string | undefined {
+): Record<string, unknown> | undefined {
   if (node.type !== "blockquote" || !Array.isArray(node.children)) {
     return undefined;
   }
 
   const child: unknown = node.children[0];
-  if (!isRecord(child)) return undefined;
+  // Legacy quotes hold text directly and have no block to share an ID with.
+  return isRecord(child) && Array.isArray(child.children) ? child : undefined;
+}
 
-  const { nodeId } = child;
-  if (typeof nodeId !== "string" || nodeId.length === 0) return undefined;
-  if (usedIds.has(nodeId)) return undefined;
-
-  usedIds.add(nodeId);
-  delete child.nodeId;
-  return nodeId;
+// The same duplicate must get the same ID in every copy of a document, or
+// merging would take one block for several different ones.
+function numberDuplicateId(id: string, usedIds: Set<string>): string {
+  // Splitting a numbered block again must not make its ID ever longer.
+  const source = id.replace(/~\d+$/, "");
+  let occurrence = 2;
+  while (usedIds.has(`${source}~${occurrence}`)) occurrence++;
+  return `${source}~${occurrence}`;
 }
 
 /**
- * Ensure every top-level node has a stable `nodeId` for merge tracking.
+ * Ensure every top-level node has a stable, unique `nodeId` for merge tracking.
  *
  * - Form question nodes: copies `blockId` to `nodeId` (if nodeId is absent).
  * - Blockquotes: take over the `nodeId` of their first child, so quoting a
  *   block is merged as a change to that block and not as a delete plus an add.
+ *   The first child keeps the same ID, so that removing the quote by any means
+ *   is a change to that block too.
  * - Other nodes: generates a new UUID as `nodeId`.
- * - Nodes that already have a `nodeId` are left untouched.
+ * - Nodes that already have a `nodeId` are left untouched, unless an earlier
+ *   node has the same one (splitting a block copies its ID). Later ones are
+ *   numbered in document order.
  *
  * Mutates the array in-place and returns it for convenience.
  */
 export function ensureNodeIds(nodes: unknown[]): unknown[] {
-  // Merging keys nodes by ID, so an ID must never be taken over twice.
-  const usedIds = new Set<unknown>();
-  for (const node of nodes) {
-    if (isRecord(node)) usedIds.add(node.nodeId);
+  const records = nodes.filter(isRecord);
+  // Merging keys nodes by ID, so each ID must have exactly one owner.
+  const usedIds = new Set<string>();
+  for (const node of records) {
+    const nodeId = getNodeIdString(node.nodeId);
+    if (nodeId !== undefined) usedIds.add(nodeId);
   }
 
-  for (const node of nodes) {
-    if (node == null || typeof node !== "object") continue;
-    const el = node as Record<string, unknown>;
+  const ownedIds = new Set<string>();
 
-    if (typeof el.nodeId === "string" && el.nodeId.length > 0) continue;
+  for (const node of records) {
+    let nodeId = getNodeIdString(node.nodeId);
 
-    if (isPlateQuestionType(el.type) && typeof el.blockId === "string") {
-      el.nodeId = el.blockId;
-    } else {
-      el.nodeId = takeQuotedNodeId(el, usedIds) ?? crypto.randomUUID();
+    if (nodeId !== undefined && ownedIds.has(nodeId)) {
+      nodeId = numberDuplicateId(nodeId, usedIds);
+      node.nodeId = nodeId;
+      usedIds.add(nodeId);
+    }
+
+    if (nodeId === undefined) {
+      const inherited = getNodeIdString(
+        isPlateQuestionType(node.type)
+          ? node.blockId
+          : getQuotedBlock(node)?.nodeId,
+      );
+      nodeId =
+        inherited !== undefined && !usedIds.has(inherited)
+          ? inherited
+          : crypto.randomUUID();
+      node.nodeId = nodeId;
+      usedIds.add(nodeId);
+    }
+
+    ownedIds.add(nodeId);
+
+    // Quotes can be nested, and all their levels stand for the same block.
+    let quoted = getQuotedBlock(node);
+    while (quoted) {
+      quoted.nodeId = nodeId;
+      quoted = getQuotedBlock(quoted);
     }
   }
   return nodes;
