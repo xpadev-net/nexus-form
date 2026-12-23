@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler, Next } from "hono";
+import { routePath } from "hono/route";
 import { getRedisClient } from "./cache/redis-client";
 import { extractClientIP } from "./ip-address";
 import { logError, logWarn } from "./logger";
@@ -48,8 +49,13 @@ export function getClientIp(c: Context): string {
   ).ip;
 }
 
+/**
+ * ルートごとに別のカウンタを使う。IP だけをキーにすると、上限の異なる
+ * エンドポイントが 1 つのカウンタを共有し、互いの制限に影響する。
+ * パスは実際の URL ではなくルート定義を使う(ID を変えて枠を増やせないように)。
+ */
 function getDefaultKey(c: Context): string {
-  return `rate_limit:${getClientIp(c)}`;
+  return `rate_limit:${c.req.method}:${routePath(c)}:${getClientIp(c)}`;
 }
 
 /**
