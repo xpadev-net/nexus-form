@@ -6,12 +6,12 @@ import {
   parseFiniteResponseNumber,
   type ResponseDataItem,
   type ShortTextCompatibleValidationConfigInput as ShortTextCompatibleValidation,
-  textMatchesPattern,
   type ValidatorQuestion,
 } from "@nexus-form/shared";
 import safeRegex from "safe-regex2";
 
 import { logError, logWarn } from "../logger";
+import { matchPatternWithTimeout } from "./pattern-match";
 
 /**
  * Minimal FormStructure type for this validator.
@@ -68,7 +68,16 @@ function validateBlockingPattern(
       );
       return;
     }
-    if (!textMatchesPattern(value, validation.pattern)) {
+    const matched = matchPatternWithTimeout(value, validation.pattern);
+    if (matched === "timeout") {
+      logWarn(
+        `Regex pattern timed out for question ${questionId}`,
+        "validation",
+        { questionId },
+      );
+    }
+    // 照合を終えられない値は、条件を満たすと確認できないので受け付けない。
+    if (matched !== true) {
       pushError("Value does not match the required pattern");
     }
   } catch {
