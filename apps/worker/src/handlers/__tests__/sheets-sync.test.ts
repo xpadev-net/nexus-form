@@ -1470,6 +1470,11 @@ describe("handleSheetsSync — write path", () => {
       [{ id: "response-1" }, { id: "response-late" }],
       [],
     );
+    let selectsBeforeLock = 0;
+    mockWithRedisLock.mockImplementationOnce(async (_key, fn) => {
+      selectsBeforeLock = mockDb.select.mock.calls.length;
+      return await fn();
+    });
     mockClearSheet.mockResolvedValue({ ok: true, data: {} } as never);
     mockUpdateRange.mockResolvedValue({ ok: true } as never);
 
@@ -1482,6 +1487,9 @@ describe("handleSheetsSync — write path", () => {
       }) as never,
     );
 
+    // integration, first read, plate content and form structure only: the
+    // second read must happen while the lock is held.
+    expect(selectsBeforeLock).toBe(4);
     expect(result).toMatchObject({ total: 2 });
     expect(mockAppendRows.mock.calls[0]?.[1].rows).toHaveLength(2);
   });
