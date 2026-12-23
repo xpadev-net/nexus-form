@@ -128,7 +128,7 @@ function createBearerContext(
 
 function createQueryContext(
   query: Record<string, string>,
-  url = `http://localhost/api/forms/${FORM_ID}/editor/events`,
+  url = `http://localhost/api/forms/${FORM_ID}/responses/events`,
 ) {
   return {
     req: {

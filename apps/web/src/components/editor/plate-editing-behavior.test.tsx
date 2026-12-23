@@ -3,13 +3,11 @@ import { ensureNodeIds } from "@nexus-form/shared";
 import { KEYS, type TElement, type Value } from "platejs";
 import { createPlateEditor } from "platejs/react";
 import { describe, expect, it } from "vitest";
-import { sanitizeFormPlateContentForSave } from "@/lib/rich-text";
 import { BasicBlocksKit } from "./plugins/basic-blocks-kit";
 import { BasicMarksKit } from "./plugins/basic-marks-kit";
 import { CodeBlockKit } from "./plugins/code-block-kit";
 import { LinkKit } from "./plugins/link-kit";
 import { UniqueNodeIdKit } from "./plugins/unique-node-id-kit";
-import { syncNodeIds } from "./sync-node-ids";
 import { insertBlock, setBlockType, setBlockTypeAtPaths } from "./transforms";
 
 const paragraph = (text: string): TElement => ({
@@ -190,7 +188,7 @@ describe("blockquotes", () => {
     expect(shape(editor)).toEqual([{ type: "blockquote", children: ["p"] }]);
   });
 
-  // Content reaches the editor through ensureNodeIds, as in the autosave hook.
+  // Content reaches the editor through ensureNodeIds, as on the server.
   const savedQuote = (...children: TElement[]): Value => {
     const value: Value = [{ ...quote(...children), nodeId: "n1" }];
     ensureNodeIds(value);
@@ -337,48 +335,6 @@ describe("blockquotes", () => {
     expect(first?.nodeId).toBe("n1");
     expect(copy?.nodeId).not.toBe("n1");
     expect(copy?.children[0]).toMatchObject({ nodeId: copy?.nodeId });
-  });
-
-  it("applies new IDs only to the matching blocks around nested questions", () => {
-    const question = (...children: TElement[]): TElement => ({
-      type: "form_short_text",
-      children,
-    });
-    const editor = createEditor([
-      question(question(paragraph("a"), paragraph("b")), paragraph("c")),
-    ]);
-    const saved = sanitizeFormPlateContentForSave(
-      structuredClone(editor.children),
-    ) as Value;
-    ensureNodeIds(saved);
-    expect(syncNodeIds(editor, saved)).toBe(true);
-    expect(editor.children[0]?.nodeId).toBe(saved[0]?.nodeId);
-    expect(JSON.stringify(editor.children).match(/nodeId/g)).toHaveLength(1);
-  });
-
-  it("takes over new merge IDs while a slash command is open", () => {
-    const editor = createEditor([paragraph("ab")]);
-    editor.tf.insertNodes(
-      { type: KEYS.slashInput, children: [{ text: "" }] },
-      { at: [0, 1] },
-    );
-    const saved = sanitizeFormPlateContentForSave(
-      structuredClone(editor.children),
-    ) as Value;
-    ensureNodeIds(saved);
-    expect(syncNodeIds(editor, saved)).toBe(true);
-    expect(editor.children[0]?.nodeId).toBe(saved[0]?.nodeId);
-  });
-
-  it("takes over new merge IDs without moving the cursor", () => {
-    const editor = createEditor([quote(paragraph("ab"))]);
-    editor.tf.select({ path: [0, 0, 0], offset: 1 });
-    const saved: Value = structuredClone(editor.children);
-    ensureNodeIds(saved);
-    expect(syncNodeIds(editor, saved)).toBe(true);
-    expect(editor.children).toEqual(saved);
-    expect(editor.selection?.anchor).toEqual({ path: [0, 0, 0], offset: 1 });
-    expect(syncNodeIds(editor, [paragraph("other")])).toBe(false);
   });
 
   it("removes nested quotes when a quote is turned into another type", () => {

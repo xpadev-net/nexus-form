@@ -7,7 +7,6 @@ import { type WebSocket, WebSocketServer } from "ws";
 import type * as Y from "yjs";
 import { getRedisClient } from "../cache/redis-client";
 import { logError } from "../logger";
-import { publishEditorEvent } from "../redis-publisher";
 import { resolveCollabAccess } from "./authorize";
 import {
   COLLAB_REVOKED_CHANNEL,
@@ -51,24 +50,12 @@ export function startCollabServer(
 
   /** 保存を拒否した場合は false を返す */
   const store = async (formId: string, document: Y.Doc): Promise<boolean> => {
-    const { version, rejected } = await syncCollabDocument(
-      formId,
-      document,
-      "store",
-    );
+    const { rejected } = await syncCollabDocument(formId, document, "store");
     if (rejected) {
       logError("[collab] Document exceeds the size limit", "api", { formId });
       hocuspocus.closeConnections(formId);
       return false;
     }
-    if (version === undefined) return true;
-    void publishEditorEvent({
-      type: "document_changed",
-      formId,
-      updatedBy: "collab",
-      version,
-      timestamp: new Date().toISOString(),
-    });
     return true;
   };
 

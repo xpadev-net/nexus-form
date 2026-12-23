@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useEditorSSE } from "./use-editor-sse";
 import { useValidationSSE } from "./use-validation-sse";
 
 (
@@ -82,11 +81,6 @@ function ValidationHarness(): null {
   return null;
 }
 
-function EditorHarness(): null {
-  useEditorSSE("form-1");
-  return null;
-}
-
 function eventSourceAt(index: number): MockEventSource {
   const source = MockEventSource.instances[index];
   expect(source).toBeDefined();
@@ -112,7 +106,7 @@ describe("SSE recovery hooks", () => {
     document.body.replaceChildren();
   });
 
-  it("passes shareToken in validation and editor SSE URLs", () => {
+  it("passes shareToken in validation SSE URLs", () => {
     window.history.replaceState(
       null,
       "",
@@ -125,18 +119,9 @@ describe("SSE recovery hooks", () => {
       new URL(String(validationSource.url)).searchParams.get("shareToken"),
     ).toBe("shared-editor-token");
     act(() => validation.root.unmount());
-
-    MockEventSource.instances = [];
-
-    const editor = renderWithClient(<EditorHarness />);
-    const editorSource = eventSourceAt(0);
-    expect(
-      new URL(String(editorSource.url)).searchParams.get("shareToken"),
-    ).toBe("shared-editor-token");
-    act(() => editor.root.unmount());
   });
 
-  it("reconnects validation and editor SSE when shareToken changes", () => {
+  it("reconnects validation SSE when shareToken changes", () => {
     window.history.replaceState(null, "", "/forms/form-1/edit");
 
     const validation = renderWithClient(<ValidationHarness />);
@@ -166,32 +151,6 @@ describe("SSE recovery hooks", () => {
       ),
     ).toBe("next-share-token");
     act(() => validation.root.unmount());
-
-    MockEventSource.instances = [];
-    window.history.replaceState(null, "", "/forms/form-1/edit");
-
-    const editor = renderWithClient(<EditorHarness />);
-    const firstEditorSource = eventSourceAt(0);
-
-    window.history.replaceState(
-      null,
-      "",
-      "/forms/form-1/edit?shareToken=next-share-token",
-    );
-    act(() => {
-      editor.root.render(
-        <QueryClientProvider client={editor.client}>
-          <EditorHarness />
-        </QueryClientProvider>,
-      );
-    });
-
-    expect(firstEditorSource.closed).toBe(true);
-    const secondEditorSource = eventSourceAt(1);
-    expect(
-      new URL(String(secondEditorSource.url)).searchParams.get("shareToken"),
-    ).toBe("next-share-token");
-    act(() => editor.root.unmount());
   });
 
   it("reconnects validation SSE after repeated errors with exponential backoff", () => {
@@ -256,48 +215,6 @@ describe("SSE recovery hooks", () => {
     });
 
     expect(MockEventSource.instances).toHaveLength(2);
-
-    act(() => root.unmount());
-  });
-
-  it("stops editor SSE reconnect timers while hidden and reconnects on visibility restore", () => {
-    const { client, root } = renderWithClient(<EditorHarness />);
-    const invalidateQueriesSpy = vi.spyOn(client, "invalidateQueries");
-    const source = eventSourceAt(0);
-
-    act(() => {
-      source.emit("error");
-      source.emit("error");
-      source.emit("error");
-    });
-
-    expect(source.closed).toBe(true);
-    expect(vi.getTimerCount()).toBe(1);
-
-    setDocumentHidden(true);
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-
-    expect(vi.getTimerCount()).toBe(0);
-
-    act(() => {
-      vi.advanceTimersByTime(1_000);
-    });
-    expect(MockEventSource.instances).toHaveLength(1);
-
-    setDocumentHidden(false);
-    act(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-
-    expect(MockEventSource.instances).toHaveLength(2);
-    expect(invalidateQueriesSpy).toHaveBeenCalledWith({
-      queryKey: ["formContent", "form-1"],
-    });
-    expect(invalidateQueriesSpy).toHaveBeenCalledWith({
-      queryKey: ["formDiff", "form-1"],
-    });
 
     act(() => root.unmount());
   });

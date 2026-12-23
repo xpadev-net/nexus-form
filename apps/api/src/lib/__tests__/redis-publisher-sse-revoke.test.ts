@@ -87,7 +87,7 @@ describe("publishSseAccessRevoked", () => {
       }),
     );
     expect(mocks.redisClient.publish).toHaveBeenCalledWith(
-      "form:editor:form-1",
+      "form:validation:form-1",
       expect.stringContaining('"targetType":"share_link"'),
     );
     expect(mocks.redisClient.publish).toHaveBeenCalledWith(

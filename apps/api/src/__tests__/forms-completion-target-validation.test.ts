@@ -88,10 +88,6 @@ vi.mock("../lib/forms/validation-rule-repository", () => ({
   parseValidationRuleSnapshot: vi.fn(),
 }));
 
-vi.mock("../lib/redis-publisher", () => ({
-  publishEditorEvent: vi.fn(),
-}));
-
 vi.mock("drizzle-orm", () => ({
   and: vi.fn((...conditions) => ({ op: "and", conditions })),
   desc: vi.fn((field) => ({ op: "desc", field })),

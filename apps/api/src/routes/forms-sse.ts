@@ -3,12 +3,9 @@
  *
  * Redis Pub/Sub をバックエンドとして、フォーム関連のリアルタイムイベントを配信する
  * - GET /:id/responses/events — バリデーション結果の更新 (form:validation:{formId})
- * - GET /:id/editor/events — ブロック・セッション変更 (form:editor:{formId})
  */
 
 import {
-  EDITOR_CHANNEL_PREFIX,
-  getEditorChannel,
   getValidationChannel,
   parseSseAccessRevokedEvent,
   type SseAccessRevokedEvent,
@@ -417,9 +414,6 @@ export function createSseChannelRegistry(
     if (channel.startsWith(VALIDATION_CHANNEL_PREFIX)) {
       return channel.slice(VALIDATION_CHANNEL_PREFIX.length);
     }
-    if (channel.startsWith(EDITOR_CHANNEL_PREFIX)) {
-      return channel.slice(EDITOR_CHANNEL_PREFIX.length);
-    }
     return null;
   }
 
@@ -625,17 +619,10 @@ export function createSseChannelRegistry(
       };
     },
     async closeAccessRevoked(event: SseAccessRevokedEvent): Promise<number> {
-      const channels = [
-        getEditorChannel(event.formId),
-        getValidationChannel(event.formId),
-      ];
-      let closedCount = 0;
-      for (const channel of channels) {
-        const subscription = subscriptions.get(channel);
-        if (!subscription) continue;
-        closedCount += closeRevokedClientEntries(channel, subscription, event);
-      }
-      return closedCount;
+      const channel = getValidationChannel(event.formId);
+      const subscription = subscriptions.get(channel);
+      if (!subscription) return 0;
+      return closeRevokedClientEntries(channel, subscription, event);
     },
     async closeAll(): Promise<void> {
       acceptingClients = false;
@@ -833,7 +820,7 @@ async function createSSEStream(
  * Creates the form SSE router.
  *
  * @param options Optional registry/limiter overrides for tests and controlled wiring.
- * @returns A typed Hono router serving validation and editor SSE endpoints.
+ * @returns A typed Hono router serving validation SSE endpoints.
  */
 export function createFormsSSERouter(
   options: FormsSSERouterOptions = {},
@@ -848,15 +835,6 @@ export function createFormsSSERouter(
         const formId = c.req.param("id");
         const channel = getValidationChannel(formId);
         return createSSEStream(c, channel, formId, "VIEWER", {
-          channelRegistry,
-          connectionLimiter,
-        });
-      })
-      // エディタ SSE: form:editor:{formId}
-      .get("/:id/editor/events", withDualFormAuth("EDITOR"), async (c) => {
-        const formId = c.req.param("id");
-        const channel = getEditorChannel(formId);
-        return createSSEStream(c, channel, formId, "EDITOR", {
           channelRegistry,
           connectionLimiter,
         });

@@ -39,7 +39,6 @@ import {
 import { logError } from "./lib/logger";
 import { closeQueues } from "./lib/queues";
 import { authRouteRateLimiter } from "./lib/rate-limit";
-import { closePublisher } from "./lib/redis-publisher";
 import { getRequestErrorTarget, requestLogger } from "./lib/request-logging";
 import { captureError, flushSentry, initSentry } from "./lib/sentry";
 import { serviceMonitor } from "./lib/services/monitoring";
@@ -271,7 +270,6 @@ async function startServer() {
       // WebSocket は HTTP サーバーの close を止めるため、先に保存して閉じる
       await Promise.all([closeSseSubscribers(), collab.destroy()]);
     },
-    closePublisher,
     closeRedisClient,
     closeDatabase,
     flushSentry,
