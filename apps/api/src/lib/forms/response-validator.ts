@@ -6,12 +6,12 @@ import {
   parseFiniteResponseNumber,
   type ResponseDataItem,
   type ShortTextCompatibleValidationConfigInput as ShortTextCompatibleValidation,
-  textMatchesPattern,
   type ValidatorQuestion,
 } from "@nexus-form/shared";
 import safeRegex from "safe-regex2";
 
 import { logError, logWarn } from "../logger";
+import { createPatternMatcher, type PatternMatcher } from "./pattern-match";
 
 /**
  * Minimal FormStructure type for this validator.
@@ -55,6 +55,7 @@ function validateBlockingPattern(
   validation: ShortTextCompatibleValidation,
   questionId: string,
   pushError: (message: string) => void,
+  matchPattern: PatternMatcher,
 ): void {
   if (!validation.pattern) return;
   if (normalizePatternMismatchMode(validation) !== "block") return;
@@ -68,7 +69,16 @@ function validateBlockingPattern(
       );
       return;
     }
-    if (!textMatchesPattern(value, validation.pattern)) {
+    const matched = matchPattern(value, validation.pattern);
+    if (matched === "timeout") {
+      logWarn(
+        `Regex pattern timed out for question ${questionId}`,
+        "validation",
+        { questionId },
+      );
+    }
+    // 照合を終えられない値は、条件を満たすと確認できないので受け付けない。
+    if (matched !== true) {
       pushError("Value does not match the required pattern");
     }
   } catch {
@@ -81,10 +91,17 @@ function validateShortTextCompatibleValue(
   validation: ShortTextCompatibleValidation | undefined,
   questionId: string,
   pushError: (message: string) => void,
+  matchPattern: PatternMatcher,
 ): void {
   if (!validation || isBlankResponseValue(value)) return;
   validateTextLength(value, validation, pushError);
-  validateBlockingPattern(value, validation, questionId, pushError);
+  validateBlockingPattern(
+    value,
+    validation,
+    questionId,
+    pushError,
+    matchPattern,
+  );
 }
 
 /**
@@ -98,6 +115,7 @@ export function validateResponseData(
   formStructure: FormStructure | null | undefined,
 ): { isValid: boolean; errors: string[] } {
   const errors: string[] = [];
+  const matchPattern = createPatternMatcher();
 
   if (!formStructure) {
     errors.push("Invalid form structure");
@@ -226,6 +244,7 @@ export function validateResponseData(
                 `Response ${i + 1}: Other value ${message.toLowerCase()} for question ${response.question_id}`,
               );
             },
+            matchPattern,
           );
         }
         break;
@@ -299,6 +318,7 @@ export function validateResponseData(
                   `Response ${i + 1}: Other value ${message.toLowerCase()} for question ${response.question_id}`,
                 );
               },
+              matchPattern,
             );
           }
         }
@@ -581,6 +601,7 @@ export function validateResponseData(
               `Response ${i + 1}: ${message} for question ${response.question_id}`,
             );
           },
+          matchPattern,
         );
       }
 
