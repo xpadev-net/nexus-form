@@ -247,4 +247,19 @@ describe("formsResponsesRouter - response filtering and sorting", () => {
     expect(scores[2]).toBe(1.0);
     expect(body.responses[2]?.id).toBe("resp-1");
   });
+
+  it("pages a search combined with a filter only once", async () => {
+    // respondentUuid の前方一致で 3 件すべてが一致する
+    const res = await formsResponsesRouter.request(
+      "http://localhost/form-1/responses?q=user-uuid&validationStatus=ALL&page=2&limit=1",
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      responses: Array<{ id: string }>;
+      hasNext: boolean;
+    };
+    expect(body.responses.map((r) => r.id)).toEqual(["resp-2"]);
+    expect(body.hasNext).toBe(true);
+  });
 });

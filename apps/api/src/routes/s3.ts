@@ -431,6 +431,7 @@ export const s3Router = createHonoApp()
         const presignedUrl = await s3BaseService.generatePresignedPutUrl(
           uniqueKey,
           mimeType,
+          fileSize,
           15 * 60,
         );
 

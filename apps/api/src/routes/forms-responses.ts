@@ -2105,8 +2105,9 @@ async function getFilteredAndSortedResponses(options: {
     const { responses } = await listResponsesWithSearch({
       formId: options.formId,
       searchTerm: options.searchTerm,
-      page: options.page,
-      limit: options.limit,
+      // 絞り込みと並べ替えの後でページを切り出すので、ここでは一致を全件取る
+      page: 1,
+      limit: maxCandidateRows,
       maxCandidateRows,
       sortField: dbSortField,
       sortOrder: options.sortOrder,

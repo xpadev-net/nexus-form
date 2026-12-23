@@ -90,6 +90,7 @@ export async function generatePresignedUploadUrl(
   key: string,
   expiresIn: number = 3600,
   contentType?: string,
+  contentLength?: number,
 ): Promise<string> {
   assertValidS3ObjectKey(key);
 
@@ -97,7 +98,12 @@ export async function generatePresignedUploadUrl(
     Bucket: bucket,
     Key: key,
     ContentType: contentType,
+    ContentLength: contentLength,
   });
 
-  return await getSignedUrl(getS3Client(), command, { expiresIn });
+  // 署名に含めたヘッダーだけがアップロード時に強制される
+  return await getSignedUrl(getS3Client(), command, {
+    expiresIn,
+    signableHeaders: new Set(["content-type"]),
+  });
 }
