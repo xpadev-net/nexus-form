@@ -7,6 +7,7 @@ import { relations, sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  customType,
   float,
   foreignKey,
   index,
@@ -184,6 +185,22 @@ export const form = mysqlTable(
     index("Form_publicId_idx").on(table.publicId),
   ],
 );
+
+// ── FormCollabState ─────────────────────────────────────────────────
+
+const longblob = customType<{ data: Buffer }>({
+  dataType: () => "longblob",
+});
+
+/** 共同編集中のドキュメント(Yjs の状態)。本文の正本は Form.plateContent。 */
+export const formCollabState = mysqlTable("FormCollabState", {
+  formId: varchar("formId", { length: 128 })
+    .primaryKey()
+    .references(() => form.id, { onDelete: "cascade" }),
+  state: longblob("state").notNull(),
+  /** state が反映している Form.plateContentVersion */
+  contentVersion: int("contentVersion").notNull(),
+});
 
 // ── Form Schedule ───────────────────────────────────────────────────
 
