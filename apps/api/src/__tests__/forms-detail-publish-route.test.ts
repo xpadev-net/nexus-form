@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../load-env", () => ({}));
 
 const mocks = vi.hoisted(() => ({
+  cancelDueSchedulesInTransaction: vi.fn(),
   getLatestSnapshot: vi.fn(),
   pendingUpdate: undefined as Record<string, unknown> | undefined,
   routeState: {
@@ -20,6 +21,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@nexus-form/database", () => ({
   db: {
+    transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback({ update: () => ({ set: mocks.updateSet }) }),
+    ),
     update: vi.fn(() => ({
       set: mocks.updateSet,
     })),
@@ -79,6 +83,7 @@ vi.mock("../lib/forms/schedule-error-logging", () => ({
 }));
 
 vi.mock("../lib/forms/schedule-processor", () => ({
+  cancelDueSchedulesInTransaction: mocks.cancelDueSchedulesInTransaction,
   processFormSchedule: vi.fn(),
 }));
 
@@ -322,5 +327,66 @@ describe("POST /:id/publish", () => {
         statusNotEqualSql("UNPUBLISHED"),
       ],
     });
+  });
+});
+
+describe("POST /:id/unarchive", () => {
+  const lockedStatus = vi.fn();
+
+  beforeEach(async () => {
+    const { db } = await import("@nexus-form/database");
+    vi.mocked(db.transaction).mockImplementation(async (callback) =>
+      callback({
+        select: () => ({
+          from: () => ({
+            where: () => ({ for: () => ({ limit: lockedStatus }) }),
+          }),
+        }),
+        update: () => ({ set: mocks.updateSet }),
+      } as never),
+    );
+  });
+
+  it("leaves a form that is no longer archived untouched", async () => {
+    vi.clearAllMocks();
+    lockedStatus.mockResolvedValue([{ status: "PUBLISHED" }]);
+    const { formsDetailRouter } = await import("../routes/forms-detail");
+
+    const response = await formsDetailRouter.request("/form-1/unarchive", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    expect(mocks.updateSet).not.toHaveBeenCalled();
+    expect(mocks.cancelDueSchedulesInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("cancels overdue schedules after locking the form, in one transaction", async () => {
+    lockedStatus.mockResolvedValue([{ status: "ARCHIVED" }]);
+    vi.resetModules();
+    vi.clearAllMocks();
+    const events: string[] = [];
+    mocks.updateSet.mockImplementation((values: Record<string, unknown>) => ({
+      where: async () => {
+        events.push(`form:${values.status}`);
+      },
+    }));
+    mocks.cancelDueSchedulesInTransaction.mockImplementation(async () => {
+      events.push("cancel-due-schedules");
+      return 1;
+    });
+    const { formsDetailRouter } = await import("../routes/forms-detail");
+
+    const response = await formsDetailRouter.request("/form-1/unarchive", {
+      method: "POST",
+    });
+
+    expect(response.status).toBe(200);
+    expect(events).toEqual(["form:DRAFT", "cancel-due-schedules"]);
+    expect(mocks.cancelDueSchedulesInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.any(Function) }),
+      "form-1",
+      expect.any(Date),
+    );
   });
 });

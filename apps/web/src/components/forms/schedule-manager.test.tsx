@@ -433,7 +433,9 @@ describe("ScheduleManager", () => {
     });
 
     expect(container.textContent).toContain("スケジュールを再実行");
-    expect(container.textContent).toContain("公開版を 未選択 へ切り替えます。");
+    expect(container.textContent).toContain(
+      "公開版を 未選択 へ切り替えます。編集中の下書きは変更されません。",
+    );
 
     act(() => root.unmount());
   });
