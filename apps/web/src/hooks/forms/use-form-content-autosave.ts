@@ -367,8 +367,6 @@ export function useFormContentAutosave({
       }
       pendingValueRef.current = null;
       isConflictActiveRef.current = false;
-      versionRef.current = newVersion;
-      baseContentRef.current = mergedContent;
       lastSavedVersionRef.current = newVersion;
       pendingRemoteContentRef.current = null;
       pendingRemoteVersionRef.current = null;
@@ -377,6 +375,8 @@ export function useFormContentAutosave({
         queryKey: formDiffQueryKey(formId),
       });
       if (!hasInFlightTyping) {
+        versionRef.current = newVersion;
+        baseContentRef.current = mergedContent;
         editorValueRef.current = mergedContent;
         queryClient.setQueryData(contentQueryKey, {
           plateContent: mergedContent,
@@ -384,6 +384,11 @@ export function useFormContentAutosave({
         });
         setIsSaving(false);
       } else {
+        // エディタには相手の変更が入っていない。新しいバージョンで保存すると
+        // 上書きするため、古いバージョンのまま保存して 409 にし、
+        // マージに使ったローカル内容を共通祖先として再マージさせる。
+        versionRef.current = newVersion - 1;
+        baseContentRef.current = mergeLocalContent;
         const inFlightValue = editorValueRef.current;
         pendingValueRef.current = inFlightValue;
         const saveBaseVersion = versionRef.current;

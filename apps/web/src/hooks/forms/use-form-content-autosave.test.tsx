@@ -59,6 +59,9 @@ interface TestMutationOptions {
 
 let latestMutationOptions: TestMutationOptions | undefined;
 const attemptMergeMock = vi.fn();
+let mergeSuccess:
+  | ((merged: string, version: number, mergeLocal: string) => void)
+  | undefined;
 const defaultAuthScope = {
   principalKey: "current-session",
   role: "EDITOR",
@@ -113,15 +116,18 @@ vi.mock("@/hooks/forms/use-editor-sse", () => ({
 }));
 
 vi.mock("@/hooks/forms/use-plate-merge", () => ({
-  usePlateMerge: () => ({
-    attemptMerge: attemptMergeMock,
-    conflictState: null,
-    dismissConflict: vi.fn(),
-    isMerging: false,
-    isMergingRef: { current: false },
-    resetMergeState: vi.fn(),
-    resolveConflicts: vi.fn(),
-  }),
+  usePlateMerge: (options: { onMergeSuccess: typeof mergeSuccess }) => {
+    mergeSuccess = options.onMergeSuccess;
+    return {
+      attemptMerge: attemptMergeMock,
+      conflictState: null,
+      dismissConflict: vi.fn(),
+      isMerging: false,
+      isMergingRef: { current: false },
+      resetMergeState: vi.fn(),
+      resolveConflicts: vi.fn(),
+    };
+  },
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -1776,5 +1782,36 @@ describe("useFormContentAutosave unmount keepalive fallback", () => {
     act(() => {
       root.unmount();
     });
+  });
+});
+
+describe("useFormContentAutosave typing during an auto merge", () => {
+  it("saves with a stale version so the remote changes are merged again", () => {
+    vi.useFakeTimers();
+    let hook: UseFormContentAutosaveReturn | undefined;
+    const root = renderAutosave((value) => {
+      hook = value;
+    });
+    mutateMock.mockClear();
+
+    act(() => {
+      hook?.handleContentChange('[{"local":"typed during merge"}]');
+      mergeSuccess?.('[{"merged":true}]', 10, '[{"local":"merged input"}]');
+    });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+
+    expect(mutateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        plateContent: '[{"local":"typed during merge"}]',
+        expectedVersion: 9,
+      }),
+    );
+
+    act(() => {
+      root.unmount();
+    });
+    vi.useRealTimers();
   });
 });
