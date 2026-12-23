@@ -555,7 +555,7 @@ export type AccessControlUpdateResponse = z.infer<
 >;
 
 export const formsStructureRouter = createHonoApp()
-  .use("/:id/structure*", withDualFormAuth("VIEWER"))
+  .use("/:id/structure/*", withDualFormAuth("VIEWER"))
   .get("/:id/structure", async (c) => {
     const formId = c.req.param("id");
     let structure: FormStructureType;

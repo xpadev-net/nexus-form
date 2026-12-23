@@ -510,4 +510,44 @@ describe("Better Auth invitation admission handler", () => {
     );
     expect(memoryDb.user).toHaveLength(1);
   });
+
+  it("does not let users change their own role or suspension", async () => {
+    const { auth, issueInvitationSignupAuthorization } = await import(
+      "../lib/auth"
+    );
+    const invitationToken = await issueInvitationSignupAuthorization();
+    const flow = await startDiscordSignIn(auth.handler, invitationToken);
+    const signInResponse = await completeDiscordSignIn(
+      auth.handler,
+      flow,
+      "first",
+      invitationToken,
+    );
+    const sessionCookie = extractCookie(signInResponse, "test.session_token");
+    const storedUser = memoryDb.user[0];
+    if (!storedUser) throw new Error("Expected a signed-in user");
+    storedUser.isSuspended = true;
+
+    const updateUser = (body: Record<string, unknown>) =>
+      auth.handler(
+        new Request("http://localhost:3001/api/auth/update-user", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Cookie: sessionCookie,
+            Origin: "http://localhost:3000",
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+
+    expect((await updateUser({ name: "Renamed" })).status).toBe(200);
+    expect((await updateUser({ role: "admin" })).status).toBe(400);
+    expect((await updateUser({ isSuspended: false })).status).toBe(400);
+    expect(memoryDb.user[0]).toMatchObject({
+      name: "Renamed",
+      role: "user",
+      isSuspended: true,
+    });
+  });
 });
