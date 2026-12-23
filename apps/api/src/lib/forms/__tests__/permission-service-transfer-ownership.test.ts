@@ -114,7 +114,12 @@ describe("transferOwnership integration ownership", () => {
       userId: "new-owner-user-id",
     });
     expect(mocks.eq).toHaveBeenCalledWith("formPermission.role", "EDITOR");
-    expect(mocks.eq).toHaveBeenCalledWith("formPermission.role", "OWNER");
+    expect(mocks.insertValues).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "old-owner-user-id",
+        role: "EDITOR",
+      }),
+    );
     expect(mocks.eq).toHaveBeenCalledWith(
       "form.creatorId",
       "old-owner-user-id",
@@ -131,7 +136,7 @@ describe("transferOwnership integration ownership", () => {
     ).rejects.toThrow("New owner user not found");
   });
 
-  it("rejects transfer when form creator and OWNER permission are inconsistent", async () => {
+  it("rejects transfer when the form is no longer owned by the current owner", async () => {
     mocks.formLimit.mockResolvedValueOnce([
       { creatorId: "other-owner-user-id", id: "form-1" },
     ]);
@@ -146,22 +151,13 @@ describe("transferOwnership integration ownership", () => {
     expect(mocks.updateSet).not.toHaveBeenCalled();
   });
 
-  it("rejects a stale demotion when the current OWNER role changed before update", async () => {
-    mocks.updateWhere
-      .mockResolvedValueOnce([{ affectedRows: 1 }])
-      .mockResolvedValueOnce([{ affectedRows: 0 }]);
+  it("transfers a form whose creator has no permission row", async () => {
+    mocks.currentOwnerLimit.mockResolvedValue([]);
 
-    await expect(
-      transferOwnership("form-1", "new-owner-user-id", "old-owner-user-id"),
-    ).rejects.toMatchObject({
-      code: "PERMISSION_STALE_MUTATION",
-      statusCode: 409,
-    });
+    await transferOwnership("form-1", "new-owner-user-id", "old-owner-user-id");
 
-    expect(mocks.eq).toHaveBeenCalledWith("formPermission.role", "OWNER");
-    expect(mocks.updateSet).not.toHaveBeenCalledWith({
-      ownerUserId: "new-owner-user-id",
-      userId: "new-owner-user-id",
+    expect(mocks.updateSet).toHaveBeenCalledWith({
+      creatorId: "new-owner-user-id",
     });
   });
 

@@ -1069,12 +1069,8 @@ export async function transferOwnership(
       return;
     }
 
-    // 現在の所有者の権限を確認
-    const currentOwnerPermission = permissions.get(currentOwnerId);
-    if (
-      foundForm.creatorId !== currentOwnerId ||
-      currentOwnerPermission?.role !== "OWNER"
-    ) {
+    // 所有者は Form.creatorId で決まる(フォーム作成時に権限の行は作られない)
+    if (foundForm.creatorId !== currentOwnerId) {
       throw new PermissionMutationConflictError(
         "OWNER_PERMISSION_INCONSISTENT",
         "Current owner state changed. Please retry.",
@@ -1122,21 +1118,16 @@ export async function transferOwnership(
       );
     }
 
-    // 元の所有者をEDITORに降格
-    const demoteResult = await tx
-      .update(formPermission)
-      .set({ role: "EDITOR" })
-      .where(
-        and(
-          eq(formPermission.formId, formId),
-          eq(formPermission.userId, currentOwnerId),
-          eq(formPermission.role, "OWNER"),
-        ),
-      );
-    ensurePermissionMutationAffectedRows(
-      demoteResult,
-      "Current owner permission changed before ownership could be transferred",
-    );
+    // 元の所有者は EDITOR として残す
+    await tx
+      .insert(formPermission)
+      .values({
+        id: randomUUID(),
+        formId,
+        userId: currentOwnerId,
+        role: "EDITOR",
+      })
+      .onDuplicateKeyUpdate({ set: { role: "EDITOR" } });
 
     // フォーム行は上で FOR UPDATE 済み。creatorId 条件は防御的な一貫性確認として残す。
     const formUpdateResult = await tx
