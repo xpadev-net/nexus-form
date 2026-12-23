@@ -507,13 +507,13 @@ export const formsDetailRouter = createHonoApp()
           .set({ creatorId: newOwnerUserId })
           .where(eq(form.id, id));
 
-        await tx
-          .update(formIntegration)
-          .set({
-            ownerUserId: newOwnerUserId,
-            userId: newOwnerUserId,
-          })
-          .where(eq(formIntegration.formId, id));
+        // 連携は前の所有者が設定したもので、実行には所有者の Google アカウントが使われる。
+        // 新しい所有者の同意なしに書き込まないよう解除し、必要なら設定し直してもらう
+        if (previousOwnerId !== newOwnerUserId) {
+          await tx
+            .delete(formIntegration)
+            .where(eq(formIntegration.formId, id));
+        }
 
         // Grant the previous owner EDITOR access so they don't lose access.
         if (previousOwnerId && previousOwnerId !== newOwnerUserId) {

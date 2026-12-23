@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   insertValues: vi.fn(),
   updateSet: vi.fn(),
   updateWhere: vi.fn(),
+  deleteWhere: vi.fn(),
 }));
 
 vi.mock("@nexus-form/database", () => ({
@@ -48,6 +49,9 @@ vi.mock("@nexus-form/database", () => ({
         })),
         update: vi.fn(() => ({
           set: mocks.updateSet,
+        })),
+        delete: vi.fn(() => ({
+          where: mocks.deleteWhere,
         })),
       }),
     ),
@@ -99,7 +103,7 @@ describe("transferOwnership integration ownership", () => {
     });
   });
 
-  it("moves existing integration ownership to the new owner", async () => {
+  it("removes the integration set up by the previous owner", async () => {
     await transferOwnership("form-1", "new-owner-user-id", "old-owner-user-id");
 
     const formLockOrder = mocks.formLimit.mock.invocationCallOrder[0] ?? 0;
@@ -109,10 +113,7 @@ describe("transferOwnership integration ownership", () => {
       mocks.currentOwnerLimit.mock.invocationCallOrder[0] ?? 0;
     expect(formLockOrder).toBeLessThan(newOwnerLockOrder);
     expect(newOwnerLockOrder).toBeLessThan(currentOwnerLockOrder);
-    expect(mocks.updateSet).toHaveBeenCalledWith({
-      ownerUserId: "new-owner-user-id",
-      userId: "new-owner-user-id",
-    });
+    expect(mocks.deleteWhere).toHaveBeenCalledTimes(1);
     expect(mocks.eq).toHaveBeenCalledWith("formPermission.role", "EDITOR");
     expect(mocks.insertValues).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -172,9 +173,6 @@ describe("transferOwnership integration ownership", () => {
     });
 
     expect(mocks.eq).toHaveBeenCalledWith("formPermission.role", "EDITOR");
-    expect(mocks.updateSet).not.toHaveBeenCalledWith({
-      ownerUserId: "new-owner-user-id",
-      userId: "new-owner-user-id",
-    });
+    expect(mocks.deleteWhere).not.toHaveBeenCalled();
   });
 });

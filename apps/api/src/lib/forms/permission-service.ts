@@ -1139,13 +1139,9 @@ export async function transferOwnership(
       "Form owner changed before ownership could be transferred",
     );
 
-    await tx
-      .update(formIntegration)
-      .set({
-        ownerUserId: newOwnerId,
-        userId: newOwnerId,
-      })
-      .where(eq(formIntegration.formId, formId));
+    // 連携は前の所有者が設定したもので、実行には所有者の Google アカウントが使われる。
+    // 新しい所有者の同意なしに書き込まないよう解除し、必要なら設定し直してもらう
+    await tx.delete(formIntegration).where(eq(formIntegration.formId, formId));
   });
 }
 
