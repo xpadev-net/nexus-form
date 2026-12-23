@@ -689,8 +689,22 @@ export function buildResponseAnswerRecord(
 export function validateReachableResponseData(
   responses: readonly Pick<ResponseDataItem, "question_id">[],
   reachableQuestionIds: ReadonlySet<string>,
+  questions: readonly Pick<ValidatorQuestion, "id" | "validation">[],
 ): { isValid: boolean; errors: string[] } {
   const errors: string[] = [];
+
+  // 回答そのものを省いても必須の検査を通らないようにする。
+  // 回答がある場合の中身は validateResponseData が検査する。
+  const answeredIds = new Set(responses.map((r) => r.question_id));
+  for (const { id, validation } of questions) {
+    if (
+      validation?.required === true &&
+      reachableQuestionIds.has(id) &&
+      !answeredIds.has(id)
+    ) {
+      errors.push(`Question ${id} is required`);
+    }
+  }
 
   for (let i = 0; i < responses.length; i++) {
     const response = responses[i];

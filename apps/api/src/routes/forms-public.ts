@@ -1567,6 +1567,7 @@ export const formsPublicRouter = createHonoApp()
       const reachabilityValidation = validateReachableResponseData(
         payload.responses,
         reachableQuestionIds,
+        questions,
       );
       if (!reachabilityValidation.isValid) {
         logWarn(

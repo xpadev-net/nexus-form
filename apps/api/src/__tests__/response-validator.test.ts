@@ -196,6 +196,7 @@ describe("public submit reachability validation helpers", () => {
         makeResponse("q-hidden", "short_text", { value: "sensitive" }),
       ],
       new Set(["q-entry"]),
+      [],
     );
 
     expect(result).toEqual({
@@ -203,5 +204,22 @@ describe("public submit reachability validation helpers", () => {
       errors: ["Response 2: Question q-hidden is not reachable"],
     });
     expect(result.errors.join(" ")).not.toContain("sensitive");
+  });
+
+  it("requires an answer for every reachable required question", () => {
+    const required = { required: true };
+
+    const result = validateReachableResponseData(
+      [makeResponse("q-answered", "short_text", { value: "a" })],
+      new Set(["q-answered", "q-omitted", "q-optional"]),
+      [
+        { id: "q-answered", validation: required },
+        { id: "q-omitted", validation: required },
+        { id: "q-optional", validation: {} },
+        { id: "q-unreachable", validation: required },
+      ],
+    );
+
+    expect(result.errors).toEqual(["Question q-omitted is required"]);
   });
 });
