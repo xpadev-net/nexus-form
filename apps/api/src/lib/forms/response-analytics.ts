@@ -958,6 +958,28 @@ function mergeChoiceAnalytics(
   }
 }
 
+/**
+ * 目盛りの選択肢はバッチごとに増えるため、位置ではなく値(ラベル)で合算する。
+ * 通常の選択肢はラベルが重複し得るので mergeChoiceAnalytics を使う。
+ */
+function mergeScaleAnalytics(
+  target: ChoiceAnalytics,
+  incoming: ChoiceAnalytics,
+): void {
+  target.total_responses += incoming.total_responses;
+
+  const byLabel = new Map(target.options.map((o) => [o.label, o]));
+  for (const incomingOption of incoming.options) {
+    const existing = byLabel.get(incomingOption.label);
+    if (existing) {
+      existing.count += incomingOption.count;
+    } else {
+      target.options.push({ ...incomingOption });
+    }
+  }
+  target.options.sort((a, b) => Number(a.label) - Number(b.label));
+}
+
 function mergeGridAnalytics(
   target: GridAnalytics,
   incoming: GridAnalytics,
@@ -1121,7 +1143,14 @@ function mergeBlockAnalyticsResult(
   const incomingData = incoming.analytics_data;
 
   if (isChoiceAnalytics(targetData) && isChoiceAnalytics(incomingData)) {
-    mergeChoiceAnalytics(targetData, incomingData);
+    if (
+      target.block_type === "linear_scale" ||
+      target.block_type === "rating"
+    ) {
+      mergeScaleAnalytics(targetData, incomingData);
+    } else {
+      mergeChoiceAnalytics(targetData, incomingData);
+    }
     return;
   }
 
