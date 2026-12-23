@@ -304,8 +304,13 @@ export function LinearScaleSettingsEditor() {
         <Label className="text-xs">ステップ</Label>
         <Input
           type="number"
-          value={validation?.step ?? 1}
-          onChange={(e) => update({ step: Number(e.target.value) })}
+          min={1}
+          placeholder="1"
+          value={validation?.step ?? ""}
+          onChange={(e) => {
+            const step = Number(e.target.value);
+            update({ step: step >= 1 ? step : undefined });
+          }}
           className="h-8 text-sm"
         />
       </div>

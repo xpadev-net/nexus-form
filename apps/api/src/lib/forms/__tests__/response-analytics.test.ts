@@ -945,3 +945,23 @@ describe("aggregateAllBlocksInBatches", () => {
     });
   });
 });
+
+describe("linear scale with a broken step", () => {
+  it.each([0, -1, Number.NaN, "abc"])("treats step %j as 1", (step) => {
+    const [result] = aggregateAllBlocks(
+      "form-1",
+      [
+        {
+          blockId: "scale-block",
+          type: "linear_scale",
+          content: { title: "Scale", validation: { min: 1, max: 3, step } },
+        },
+      ],
+      [],
+    );
+
+    expect(result?.analytics_data).toMatchObject({
+      options: [{ label: "1" }, { label: "2" }, { label: "3" }],
+    });
+  });
+});

@@ -3,6 +3,7 @@
  * ブロック種別ごとの回答データを集計する
  */
 
+import { buildScaleValues } from "@nexus-form/shared/forms/form-block";
 import { z } from "zod";
 import { logWarn } from "../logger";
 
@@ -476,7 +477,7 @@ function aggregateScale(
   const step = Number(validation.step ?? 1);
 
   const valueCounts = new Map<number, number>();
-  for (let v = min; v <= max; v += step) {
+  for (const v of buildScaleValues(min, max, step)) {
     valueCounts.set(v, 0);
   }
 
