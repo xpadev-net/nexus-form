@@ -253,7 +253,6 @@ function makeJob(
   return {
     id: "job-1",
     data: jobData,
-    discard: vi.fn(),
     updateProgress: vi.fn().mockResolvedValue(undefined),
   } as unknown as Job;
 }
@@ -469,7 +468,6 @@ describe("handleSheetsSync — idempotency states", () => {
     const task = handleSheetsSync(job);
     await expect(task).rejects.toThrow(UnrecoverableError);
     await expect(task).rejects.toThrow("AUTH_REQUIRED: OAuth token not found");
-    expect(job.discard).not.toHaveBeenCalled();
 
     expect(mockRefreshTokenIfNeeded).not.toHaveBeenCalled();
     expect(mockReadRange).not.toHaveBeenCalled();
@@ -491,7 +489,6 @@ describe("handleSheetsSync — idempotency states", () => {
     await expect(task).rejects.toThrow(
       "AUTH_REQUIRED: OAuth token refresh failed: Google OAuth refresh requires reauthorization (invalid_grant, HTTP 400)",
     );
-    expect(job.discard).not.toHaveBeenCalled();
 
     expect(mockReadRange).not.toHaveBeenCalled();
     expect(mockAppendRows).not.toHaveBeenCalled();
@@ -650,7 +647,7 @@ describe("handleSheetsSync — idempotency states", () => {
     );
   });
 
-  it('discards and throws when the expired "pending" idempotency sheet check requires auth', async () => {
+  it('throws when the expired "pending" idempotency sheet check requires auth', async () => {
     setupHappyPathMocks();
     mockGetIdempotencyKeyValue
       .mockResolvedValueOnce("pending")
@@ -666,7 +663,6 @@ describe("handleSheetsSync — idempotency states", () => {
     await expect(task).rejects.toThrow(
       "AUTH_REQUIRED: read sheet for idempotency check: invalid credentials",
     );
-    expect(job.discard).not.toHaveBeenCalled();
 
     expect(mockAppendRows).not.toHaveBeenCalled();
     expect(mockSetIdempotencyKey).toHaveBeenCalledWith(
@@ -3282,10 +3278,9 @@ describe("handleSheetsSync — write path", () => {
     await expect(handleSheetsSync(job)).rejects.toThrow(
       "Google Sheets API rate limit",
     );
-    expect(job.discard).not.toHaveBeenCalled();
   });
 
-  it("discards and throws unauthorized response from updateRange as AUTH_REQUIRED", async () => {
+  it("throws unauthorized response from updateRange as AUTH_REQUIRED", async () => {
     setupHappyPathMocks();
     mockGetIdempotencyKeyValue.mockResolvedValue(null);
     mockReadRange.mockResolvedValue({
@@ -3303,12 +3298,11 @@ describe("handleSheetsSync — write path", () => {
     await expect(task).rejects.toThrow(
       "AUTH_REQUIRED: update headers: invalid credentials",
     );
-    expect(job.discard).not.toHaveBeenCalled();
 
     expect(mockAppendRows).not.toHaveBeenCalled();
   });
 
-  it("discards and throws unauthorized response from appendRows as AUTH_REQUIRED", async () => {
+  it("throws unauthorized response from appendRows as AUTH_REQUIRED", async () => {
     setupHappyPathMocks();
     mockGetIdempotencyKeyValue.mockResolvedValue(null);
     mockAppendRows.mockResolvedValue({
@@ -3322,10 +3316,9 @@ describe("handleSheetsSync — write path", () => {
     await expect(task).rejects.toThrow(
       "AUTH_REQUIRED: append rows: invalid credentials",
     );
-    expect(job.discard).not.toHaveBeenCalled();
   });
 
-  it("discards and throws forbidden response from appendRows as AUTH_REQUIRED", async () => {
+  it("throws forbidden response from appendRows as AUTH_REQUIRED", async () => {
     setupHappyPathMocks();
     mockGetIdempotencyKeyValue.mockResolvedValue(null);
     mockAppendRows.mockResolvedValue({
@@ -3339,7 +3332,6 @@ describe("handleSheetsSync — write path", () => {
     await expect(task).rejects.toThrow(
       "AUTH_REQUIRED: append rows: forbidden access",
     );
-    expect(job.discard).not.toHaveBeenCalled();
   });
 });
 

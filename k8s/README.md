@@ -1080,6 +1080,12 @@ DATABASE_URL=mysql://username:password@host:port/database
 
 **重要**: この値はSecretに設定します。パスワードを含むため、機密情報として扱います。
 
+MySQL 8 の標準認証（`caching_sha2_password`）では、次のどちらかの設定が必要です。どちらもない場合、MySQL の再起動後などに `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` で接続できなくなります。
+
+- **TLS で接続する（推奨）**: `ssl` に JSON を URL エンコードして指定します。CA 証明書は `ca` に渡します。`verifyIdentity` を指定しないと、接続先のホスト名が検証されません。
+  例: `?ssl=%7B%22rejectUnauthorized%22%3Atrue%2C%22verifyIdentity%22%3Atrue%7D`
+- **TLS を使わない**: `?allowPublicKeyRetrieval=true` を付けます。通信経路上の第三者にパスワードを取得されるおそれがあるため、信頼できるネットワーク内に限ってください。
+
 ### REDIS_URL
 
 Redisへの接続文字列を設定します：

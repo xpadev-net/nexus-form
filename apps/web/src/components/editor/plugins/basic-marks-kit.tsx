@@ -1,4 +1,14 @@
 import {
+  BoldRules,
+  CodeRules,
+  HighlightRules,
+  ItalicRules,
+  StrikethroughRules,
+  SubscriptRules,
+  SuperscriptRules,
+  UnderlineRules,
+} from "@platejs/basic-nodes";
+import {
   BoldPlugin,
   CodePlugin,
   HighlightPlugin,
@@ -14,18 +24,35 @@ import { HighlightLeaf } from "@/components/ui/highlight-node";
 import { KbdLeaf } from "@/components/ui/kbd-node";
 
 export const BasicMarksKit = [
-  BoldPlugin,
-  ItalicPlugin,
-  UnderlinePlugin,
-  CodePlugin.withComponent(CodeLeaf),
-  StrikethroughPlugin,
+  BoldPlugin.configure({
+    inputRules: [BoldRules.markdown({ variant: "*" })],
+  }),
+  ItalicPlugin.configure({
+    inputRules: [
+      ItalicRules.markdown({ variant: "*" }),
+      ItalicRules.markdown({ variant: "_" }),
+    ],
+  }),
+  UnderlinePlugin.configure({
+    inputRules: [UnderlineRules.markdown()],
+  }),
+  CodePlugin.configure({
+    inputRules: [CodeRules.markdown()],
+    node: { component: CodeLeaf },
+  }),
+  StrikethroughPlugin.configure({
+    inputRules: [StrikethroughRules.markdown()],
+  }),
   SubscriptPlugin.configure({
+    inputRules: [SubscriptRules.markdown()],
     shortcuts: { toggle: { keys: "mod+," } },
   }),
   SuperscriptPlugin.configure({
+    inputRules: [SuperscriptRules.markdown()],
     shortcuts: { toggle: { keys: "mod+." } },
   }),
   HighlightPlugin.configure({
+    inputRules: [HighlightRules.markdown({ variant: "==" })],
     node: { component: HighlightLeaf },
     shortcuts: { toggle: { keys: "mod+shift+h" } },
   }),

@@ -51,8 +51,13 @@ const isDiscordUserCreationContext = (context: unknown): boolean =>
   discordCallbackSchema.safeParse(context).success ||
   discordIdTokenSignInSchema.safeParse(context).success;
 
+// Better Auth only redirects OAuth callback errors to the error page when they
+// carry a code; without one the browser is left on a raw 403 response.
 const signupDisabledError = (): APIError =>
-  new APIError("FORBIDDEN", { message: "signup disabled" });
+  new APIError("FORBIDDEN", {
+    code: "signup_disabled",
+    message: "signup disabled",
+  });
 
 export async function authorizeDiscordSignupRequest(input: {
   path: string;

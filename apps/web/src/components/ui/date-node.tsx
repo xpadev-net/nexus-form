@@ -1,3 +1,4 @@
+import { parseCanonicalDateValue } from "@platejs/date";
 import { cn, withRef } from "@udecode/cn";
 import { CalendarIcon } from "lucide-react";
 import type { TElement } from "platejs";
@@ -5,6 +6,7 @@ import { PlateElement, useElement, useSelected } from "platejs/react";
 
 interface DateTElement extends TElement {
   date?: string;
+  rawDate?: string;
 }
 
 export const DateElement = withRef<typeof PlateElement>(
@@ -14,12 +16,14 @@ export const DateElement = withRef<typeof PlateElement>(
 
     const dateValue = element.date;
     const displayDate = dateValue
-      ? new Date(dateValue).toLocaleDateString(undefined, {
+      ? (
+          parseCanonicalDateValue(dateValue) ?? new Date(dateValue)
+        ).toLocaleDateString(undefined, {
           year: "numeric",
           month: "short",
           day: "numeric",
         })
-      : "Pick a date";
+      : (element.rawDate ?? "Pick a date");
 
     return (
       <PlateElement

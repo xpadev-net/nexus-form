@@ -1,5 +1,14 @@
 import type { RedisOptions } from "ioredis";
 
+/**
+ * BullMQ と ioredis の両方に渡せる Redis 接続設定。
+ *
+ * ioredis は retryStrategy に null を許容するが BullMQ は許容しない。
+ */
+export type RedisConnectionOptions = Omit<RedisOptions, "retryStrategy"> & {
+  retryStrategy?: (times: number) => number | null;
+};
+
 interface SentinelConfig {
   host: string;
   port: number;
@@ -11,7 +20,7 @@ interface SentinelConfig {
  * Sentinel → REDIS_URL → REDIS_HOST/REDIS_PORT の順にフォールバックし、
  * API 側の getRedisConnection() と同じインフラに接続する。
  */
-function getConnectionOptions(): RedisOptions {
+function getConnectionOptions(): RedisConnectionOptions {
   // 1. Redis Sentinel
   const sentinelsEnv = process.env.REDIS_SENTINELS;
   const masterName = process.env.REDIS_SENTINEL_MASTER_NAME;
@@ -70,7 +79,7 @@ function getConnectionOptions(): RedisOptions {
 /**
  * BullMQ Worker 用の接続設定
  */
-export const redisConnection: RedisOptions = {
+export const redisConnection: RedisConnectionOptions = {
   ...getConnectionOptions(),
   maxRetriesPerRequest: null,
   enableReadyCheck: false,
@@ -81,7 +90,7 @@ export const redisConnection: RedisOptions = {
  *
  * BullMQ 固有の maxRetriesPerRequest: null を上書きする。
  */
-export function getPublisherConnectionOptions(): RedisOptions {
+export function getPublisherConnectionOptions(): RedisConnectionOptions {
   return {
     ...getConnectionOptions(),
     maxRetriesPerRequest: 3,

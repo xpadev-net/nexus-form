@@ -610,26 +610,87 @@ function validatePlateNodeTree(
   return true;
 }
 
+function getNodeIdString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function getQuotedBlock(
+  node: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  if (node.type !== "blockquote" || !Array.isArray(node.children)) {
+    return undefined;
+  }
+
+  const child: unknown = node.children[0];
+  // Legacy quotes hold text directly and have no block to share an ID with.
+  return isRecord(child) && Array.isArray(child.children) ? child : undefined;
+}
+
+// Duplicates in saved content must get the same ID in every copy of a document,
+// or merging would take one block for several different ones. The editor gives
+// new copies a random ID as soon as they are made.
+function numberDuplicateId(id: string, usedIds: Set<string>): string {
+  let occurrence = 2;
+  while (usedIds.has(`${id}~${occurrence}`)) occurrence++;
+  return `${id}~${occurrence}`;
+}
+
 /**
- * Ensure every top-level node has a stable `nodeId` for merge tracking.
+ * Ensure every top-level node has a stable, unique `nodeId` for merge tracking.
  *
  * - Form question nodes: copies `blockId` to `nodeId` (if nodeId is absent).
+ * - Blockquotes: take over the `nodeId` of their first child, so quoting a
+ *   block is merged as a change to that block and not as a delete plus an add.
+ *   The first child keeps the same ID, so that removing the quote by any means
+ *   is a change to that block too.
  * - Other nodes: generates a new UUID as `nodeId`.
- * - Nodes that already have a `nodeId` are left untouched.
+ * - Nodes that already have a `nodeId` are left untouched, unless an earlier
+ *   node has the same one (splitting a block copies its ID). Later ones are
+ *   numbered in document order.
  *
  * Mutates the array in-place and returns it for convenience.
  */
 export function ensureNodeIds(nodes: unknown[]): unknown[] {
-  for (const node of nodes) {
-    if (node == null || typeof node !== "object") continue;
-    const el = node as Record<string, unknown>;
+  const records = nodes.filter(isRecord);
+  // Merging keys nodes by ID, so each ID must have exactly one owner.
+  const usedIds = new Set<string>();
+  for (const node of records) {
+    const nodeId = getNodeIdString(node.nodeId);
+    if (nodeId !== undefined) usedIds.add(nodeId);
+  }
 
-    if (typeof el.nodeId === "string" && el.nodeId.length > 0) continue;
+  const ownedIds = new Set<string>();
 
-    if (isPlateQuestionType(el.type) && typeof el.blockId === "string") {
-      el.nodeId = el.blockId;
-    } else {
-      el.nodeId = crypto.randomUUID();
+  for (const node of records) {
+    let nodeId = getNodeIdString(node.nodeId);
+
+    if (nodeId !== undefined && ownedIds.has(nodeId)) {
+      nodeId = numberDuplicateId(nodeId, usedIds);
+      node.nodeId = nodeId;
+      usedIds.add(nodeId);
+    }
+
+    if (nodeId === undefined) {
+      const inherited = getNodeIdString(
+        isPlateQuestionType(node.type)
+          ? node.blockId
+          : getQuotedBlock(node)?.nodeId,
+      );
+      nodeId =
+        inherited !== undefined && !usedIds.has(inherited)
+          ? inherited
+          : crypto.randomUUID();
+      node.nodeId = nodeId;
+      usedIds.add(nodeId);
+    }
+
+    ownedIds.add(nodeId);
+
+    // Quotes can be nested, and all their levels stand for the same block.
+    let quoted = getQuotedBlock(node);
+    while (quoted) {
+      quoted.nodeId = nodeId;
+      quoted = getQuotedBlock(quoted);
     }
   }
   return nodes;

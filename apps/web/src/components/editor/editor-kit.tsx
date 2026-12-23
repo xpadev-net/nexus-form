@@ -1,5 +1,4 @@
 import { TrailingBlockPlugin } from "platejs";
-import { AutoformatKit } from "./plugins/autoformat-kit";
 import { BlockMenuKit } from "./plugins/block-menu-kit";
 import { BlockPlaceholderKit } from "./plugins/block-placeholder-kit";
 import { CommentKit } from "./plugins/comment-kit";
@@ -13,6 +12,7 @@ import { FloatingToolbarKit } from "./plugins/floating-toolbar-kit";
 import { MarkdownKit } from "./plugins/markdown-kit";
 import { SlashKit } from "./plugins/slash-kit";
 import { SuggestionKit } from "./plugins/suggestion-kit";
+import { UniqueNodeIdKit } from "./plugins/unique-node-id-kit";
 import { ViewerKit } from "./viewer-kit";
 
 export const EditorKit = [
@@ -20,10 +20,10 @@ export const EditorKit = [
 
   // Editing features
   ...SlashKit,
-  ...AutoformatKit,
   ...CursorOverlayKit,
   ...BlockMenuKit,
   ...DndKit,
+  ...UniqueNodeIdKit,
   ...EmojiKit,
   ...ExitBreakKit,
   TrailingBlockPlugin,

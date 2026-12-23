@@ -14,6 +14,15 @@ function logConnectionInfoOnce(
   logInfo(message, "service", details);
 }
 
+/**
+ * BullMQ と ioredis の両方に渡せる Redis 接続設定。
+ *
+ * ioredis は retryStrategy に null を許容するが BullMQ は許容しない。
+ */
+export type RedisConnectionOptions = Omit<RedisOptions, "retryStrategy"> & {
+  retryStrategy?: (times: number) => number | null;
+};
+
 interface SentinelConfig {
   host: string;
   port: number;
@@ -24,8 +33,8 @@ interface SentinelConfig {
  *
  * Sentinel環境での接続を優先的にサポートし、直接接続にもフォールバック可能。
  */
-export function getRedisConnection(): { connection: RedisOptions } {
-  const bullmqOptions: Partial<RedisOptions> = {
+export function getRedisConnection(): { connection: RedisConnectionOptions } {
+  const bullmqOptions: RedisConnectionOptions = {
     maxRetriesPerRequest: null,
     enableOfflineQueue: false,
     enableReadyCheck: true,

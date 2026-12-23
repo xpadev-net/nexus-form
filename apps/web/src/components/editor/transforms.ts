@@ -9,10 +9,13 @@ import { insertMedia } from "@platejs/media";
 import { TablePlugin } from "@platejs/table/react";
 import { insertToc } from "@platejs/toc";
 import {
+  ElementApi,
   KEYS,
   type NodeEntry,
   type Path,
   PathApi,
+  PointApi,
+  RangeApi,
   type TElement,
 } from "platejs";
 import type { PlateEditor } from "platejs/react";
@@ -72,6 +75,54 @@ const insertInlineMap: Record<
   [KEYS.link]: (editor) => triggerFloatingLink(editor, { focused: true }),
 };
 
+const createBlockquote = (editor: PlateEditor): TElement => ({
+  type: KEYS.blockquote,
+  children: [editor.api.create.block({ type: KEYS.p })],
+});
+
+const isInsideType = (editor: PlateEditor, type: string): boolean =>
+  editor.api.above({ match: { type } }) !== undefined;
+
+const getQuoteAbove = (editor: PlateEditor, at: Path) =>
+  editor.api.above<TElement>({
+    at,
+    match: { type: KEYS.blockquote },
+    mode: "highest",
+  });
+
+// Quotes saved before they became containers hold their text directly, so
+// unwrapping one would delete it. Such a quote is an ordinary block.
+const flattenLegacyQuotes = (editor: PlateEditor, at?: Path) => {
+  editor.tf.setNodes(
+    { type: KEYS.p },
+    {
+      at,
+      match: (node) =>
+        ElementApi.isElement(node) &&
+        node.type === KEYS.blockquote &&
+        !node.children.some(
+          (child) => ElementApi.isElement(child) && editor.api.isBlock(child),
+        ),
+      mode: "all",
+    },
+  );
+};
+
+export const toggleBlockquote = (editor: PlateEditor) => {
+  // Quoting from inside a code block would nest its lines, which code blocks
+  // cannot hold.
+  if (isInsideType(editor, KEYS.codeBlock)) return;
+
+  const wasQuoted = editor.api.some({ match: { type: KEYS.blockquote } });
+  flattenLegacyQuotes(editor);
+  // Flattening was all it took if only legacy quotes were selected.
+  if (wasQuoted && !editor.api.some({ match: { type: KEYS.blockquote } })) {
+    return;
+  }
+
+  editor.tf.toggleBlock(KEYS.blockquote, { wrap: true });
+};
+
 type InsertBlockOptions = {
   upsert?: boolean;
 };
@@ -92,7 +143,9 @@ export const insertBlock = (
     const isCurrentBlockEmpty = editor.api.isEmpty(currentNode);
     const currentBlockType = getBlockType(currentNode);
 
-    const isSameBlockType = type === currentBlockType;
+    const isSameBlockType =
+      type === currentBlockType ||
+      (type === KEYS.blockquote && isInsideType(editor, KEYS.blockquote));
 
     if (upsert && isCurrentBlockEmpty && isSameBlockType) {
       return;
@@ -101,13 +154,22 @@ export const insertBlock = (
     if (type in insertBlockMap) {
       insertBlockMap[type]?.(editor, type);
     } else {
-      editor.tf.insertNodes(editor.api.create.block({ type }), {
-        at: PathApi.next(path),
-        select: true,
-      });
+      editor.tf.insertNodes(
+        type === KEYS.blockquote
+          ? createBlockquote(editor)
+          : editor.api.create.block({ type }),
+        {
+          at: PathApi.next(path),
+          select: true,
+        },
+      );
     }
 
-    if (!isSameBlockType) {
+    if (type === KEYS.blockquote) {
+      // The cursor is now inside the quote, so the block it replaces is no
+      // longer the previous sibling of the selected block.
+      if (isCurrentBlockEmpty) editor.tf.removeNodes({ at: path });
+    } else if (!isSameBlockType) {
       editor.tf.removeNodes({ previousEmptyBlock: true });
     }
   });
@@ -171,6 +233,7 @@ const setBlockMap: Record<
   [KEYS.ul]: setList,
   [ACTION_THREE_COLUMNS]: (editor) => toggleColumnGroup(editor, { columns: 3 }),
   [KEYS.codeBlock]: (editor) => toggleCodeBlock(editor),
+  [KEYS.blockquote]: toggleBlockquote,
   ...Object.fromEntries(
     FORM_QUESTION_TYPES.map((type) => [type, setFormBlock]),
   ),
@@ -180,9 +243,64 @@ const setBlockMap: Record<
 // ignores the per-node `entry` argument.  These must only be invoked once
 // regardless of how many blocks are selected.
 const TOGGLE_BLOCK_TYPES = new Set<string>([
+  KEYS.blockquote,
   KEYS.codeBlock,
   ACTION_THREE_COLUMNS,
 ]);
+
+// Blockquotes are containers, so turning a block at a known path into (or out
+// of) a quote has to change the tree instead of only the node type.
+const setBlockquoteAt = (
+  editor: PlateEditor,
+  [node, path]: NodeEntry<TElement>,
+) => {
+  if (node.type === KEYS.blockquote) return;
+
+  if (isFormQuestionType(node.type)) {
+    // Question labels are already block children, which is the quote shape.
+    editor.tf.setNodes({ type: KEYS.blockquote }, { at: path });
+    return;
+  }
+
+  editor.tf.wrapNodes({ type: KEYS.blockquote, children: [] }, { at: path });
+};
+
+// The selection is widened first, so that every block of a quote is converted
+// and not only the one holding the cursor. Returns a function that puts the
+// selection back, or typing would then replace the whole converted quote.
+const unwrapSelectedQuotes = (editor: PlateEditor) => {
+  const { selection } = editor;
+  if (!selection) return undefined;
+
+  const quotes = Array.from(
+    editor.api.nodes<TElement>({
+      match: { type: KEYS.blockquote },
+      mode: "highest",
+    }),
+  );
+  const first = quotes[0];
+  const last = quotes.at(-1);
+  if (!first || !last) return undefined;
+
+  flattenLegacyQuotes(editor);
+
+  const [start, end] = RangeApi.edges(selection);
+  const quoteStart = editor.api.start(first[1]);
+  const quoteEnd = editor.api.end(last[1]);
+  if (!quoteStart || !quoteEnd) return undefined;
+
+  const selectionRef = editor.api.rangeRef(selection);
+  editor.tf.select({
+    anchor: PointApi.isBefore(quoteStart, start) ? quoteStart : start,
+    focus: PointApi.isAfter(quoteEnd, end) ? quoteEnd : end,
+  });
+  editor.tf.unwrapNodes({ match: { type: KEYS.blockquote }, mode: "all" });
+
+  return () => {
+    const restored = selectionRef.unref();
+    if (restored) editor.tf.select(restored);
+  };
+};
 
 export const setBlockType = (
   editor: PlateEditor,
@@ -222,11 +340,52 @@ export const setBlockType = (
       const entry = editor.api.node<TElement>(at);
 
       if (entry) {
+        const [node] = entry;
+
+        if (type === KEYS.blockquote) {
+          // Already quoted: quoting the block again would nest the quotes.
+          if (getQuoteAbove(editor, at)) return;
+
+          cleanupEntry(entry);
+          setBlockquoteAt(editor, entry);
+
+          return;
+        }
+
+        if (node.type === KEYS.blockquote) {
+          if (!editor.api.isBlock(node.children[0])) {
+            flattenLegacyQuotes(editor, at);
+            const flattened = editor.api.node<TElement>(at);
+            if (flattened) setEntry(flattened);
+            return;
+          }
+
+          const childCount = node.children.length;
+          editor.tf.unwrapNodes({
+            at,
+            match: (_, path) => PathApi.equals(path, at),
+          });
+
+          // Recurse so that nested quotes are removed too. Start from the end
+          // to keep the remaining paths valid.
+          for (let index = childCount - 1; index >= 0; index--) {
+            const childPath = [...at.slice(0, -1), (at.at(-1) ?? 0) + index];
+            setBlockType(editor, type, { at: childPath });
+          }
+
+          return;
+        }
+
         setEntry(entry);
 
         return;
       }
     }
+
+    // A quote is one block to the user, so turning into another type removes
+    // the quote around the selection first.
+    const restoreSelection =
+      type === KEYS.blockquote ? undefined : unwrapSelectedQuotes(editor);
 
     const entries = editor.api.blocks({ mode: "lowest" });
 
@@ -241,6 +400,7 @@ export const setBlockType = (
       if (first) {
         setBlockMap[type]?.(editor, type, first);
       }
+      restoreSelection?.();
 
       return;
     }
@@ -248,7 +408,30 @@ export const setBlockType = (
     entries.forEach((entry) => {
       setEntry(entry);
     });
+    restoreSelection?.();
   });
+};
+
+/** Turns each block into `type`. Paths must be in document order. */
+export const setBlockTypeAtPaths = (
+  editor: PlateEditor,
+  type: string,
+  paths: Path[],
+) => {
+  // A block inside a quote stands for the whole quote, except when quoting.
+  const targets = new Map<string, Path>();
+  for (const path of paths) {
+    const quote =
+      type === KEYS.blockquote ? undefined : getQuoteAbove(editor, path);
+    const target = quote?.[1] ?? path;
+    targets.set(target.join(), target);
+  }
+
+  // Unwrapping a quote can add siblings, so start from the end to keep the
+  // remaining paths valid.
+  for (const at of [...targets.values()].reverse()) {
+    setBlockType(editor, type, { at });
+  }
 };
 
 export const getBlockType = (block: TElement) => {

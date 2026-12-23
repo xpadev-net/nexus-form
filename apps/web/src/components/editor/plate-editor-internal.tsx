@@ -2,6 +2,7 @@ import type { Value as PlateValue } from "platejs";
 import { Plate, usePlateEditor } from "platejs/react";
 import { useEffect, useRef } from "react";
 import { EditorKit } from "@/components/editor/editor-kit";
+import { syncNodeIds } from "@/components/editor/sync-node-ids";
 import { ViewerKit } from "@/components/editor/viewer-kit";
 import { Editor, EditorContainer } from "@/components/ui/editor";
 import { sanitizeFormPlateContentForSave } from "@/lib/rich-text";
@@ -46,7 +47,7 @@ export function PlateEditorInternal({
       // Only update if the change came from outside (not from our own onChange)
       if (strValue !== lastInternalValue.current) {
         const parsed = parseValue(strValue);
-        editor.tf.setValue(parsed);
+        if (!syncNodeIds(editor, parsed)) editor.tf.setValue(parsed);
         lastInternalValue.current = strValue;
       }
     }

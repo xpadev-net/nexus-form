@@ -79,7 +79,7 @@ services:
   #     mysql:
   #       condition: service_healthy
   #   environment:
-  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}
+  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?allowPublicKeyRetrieval=true
   #   entrypoint: ["/nodejs/bin/node", "/migration/run-migrations.mjs"]
   #
   # api:
@@ -94,7 +94,7 @@ services:
   #     redis:
   #       condition: service_healthy
   #   environment:
-  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}
+  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?allowPublicKeyRetrieval=true
   #     REDIS_HOST: redis
   #     REDIS_PORT: "6379"
   #     REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
@@ -114,7 +114,7 @@ services:
   #     redis:
   #       condition: service_healthy
   #   environment:
-  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}
+  #     DATABASE_URL: mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE}?allowPublicKeyRetrieval=true
   #     REDIS_HOST: redis
   #     REDIS_PORT: "6379"
   #     REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
