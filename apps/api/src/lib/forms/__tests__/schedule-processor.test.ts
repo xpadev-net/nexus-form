@@ -72,6 +72,11 @@ vi.mock("drizzle-orm", () => ({
   eq: mocks.eq,
   isNull: mocks.isNull,
   lte: mocks.lte,
+  sql: (strings: TemplateStringsArray, ...params: unknown[]) => ({
+    type: "sql",
+    text: strings.join("?"),
+    params,
+  }),
 }));
 
 vi.mock("../snapshot-repository", () => ({
@@ -84,8 +89,19 @@ vi.mock("../../logger", () => ({
   logError: mocks.logError,
 }));
 
-import { SnapshotNotFoundError } from "../../errors/form-errors";
+import {
+  InvalidSnapshotStructureError,
+  SnapshotNotFoundError,
+} from "../../errors/form-errors";
 import { processFormSchedule } from "../schedule-processor";
+
+const CANCELLED_VALUES = {
+  processedAt: {
+    type: "sql",
+    text: "? - INTERVAL 1 SECOND",
+    params: ["formSchedule.triggerAt"],
+  },
+};
 
 type ScheduleRow = {
   id: string;
@@ -172,6 +188,7 @@ function useUpdateResults(results: Array<{ affectedRows: number }>): void {
 describe("processFormSchedule", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.activateSnapshotInTransaction.mockReset();
     mocks.lockModes.length = 0;
     mocks.orderByArgs.length = 0;
     mocks.lifecycleCalls.length = 0;
@@ -369,6 +386,7 @@ describe("processFormSchedule", () => {
       mocks.tx,
       "form-1",
       2,
+      { preserveDraft: true },
     );
     expect(mocks.dbTransaction).toHaveBeenCalledTimes(2);
   });
@@ -434,12 +452,16 @@ describe("processFormSchedule", () => {
       message: "Snapshot switched to version 2 based on schedule",
     });
 
-    expect(switchTx.select).toHaveBeenCalledWith({ id: mocks.schema.form.id });
+    expect(switchTx.select).toHaveBeenCalledWith({
+      id: mocks.schema.form.id,
+      status: mocks.schema.form.status,
+    });
     expect(events).toEqual(["form-lock", "schedule-cas", "activation"]);
     expect(mocks.activateSnapshotInTransaction).toHaveBeenCalledWith(
       switchTx,
       "form-1",
       2,
+      { preserveDraft: true },
     );
     expect(mocks.dbTransaction).toHaveBeenCalledTimes(2);
   });
@@ -558,15 +580,79 @@ describe("processFormSchedule", () => {
       mocks.tx,
       "form-1",
       2,
+      { preserveDraft: true },
     );
     expect(mocks.dbTransaction).toHaveBeenCalledTimes(2);
   });
 
-  it("rolls back the claim when the target snapshot disappears", async () => {
+  it("finishes a SWITCH_SNAPSHOT whose snapshot is gone and still runs later ones", async () => {
     const now = new Date("2026-06-01T12:00:00.000Z");
     useSelectRows({
       formStatus: "PUBLISHED",
       schedules: [
+        scheduleRow({
+          id: "schedule-missing",
+          action: "SWITCH_SNAPSHOT",
+          snapshotVersion: 2,
+        }),
+        scheduleRow({
+          id: "schedule-later",
+          action: "SWITCH_SNAPSHOT",
+          snapshotVersion: 3,
+        }),
+      ],
+    });
+    useUpdateResults([{ affectedRows: 1 }, { affectedRows: 1 }]);
+    mocks.activateSnapshotInTransaction.mockRejectedValueOnce(
+      new SnapshotNotFoundError("form-1", 2),
+    );
+
+    await expect(processFormSchedule("form-1", now)).resolves.toMatchObject({
+      processed: true,
+      message: "Snapshot switched to version 3 based on schedule",
+    });
+
+    expect(mocks.updateCalls.map((call) => call.values)).toEqual([
+      { processedAt: now },
+      { processedAt: now },
+    ]);
+    expect(mocks.logError).toHaveBeenCalledWith(
+      "SWITCH_SNAPSHOT skipped: snapshot not found",
+      "api",
+      { formId: "form-1", scheduleId: "schedule-missing", targetVersion: 2 },
+    );
+  });
+
+  it("cancels a SWITCH_SNAPSHOT whose snapshot structure is invalid", async () => {
+    const now = new Date("2026-06-01T12:00:00.000Z");
+    useSelectRows({
+      formStatus: "PUBLISHED",
+      schedules: [
+        scheduleRow({ action: "SWITCH_SNAPSHOT", snapshotVersion: 2 }),
+      ],
+    });
+    useUpdateResults([{ affectedRows: 1 }, { affectedRows: 1 }]);
+    mocks.activateSnapshotInTransaction.mockRejectedValueOnce(
+      new InvalidSnapshotStructureError("form-1", 2),
+    );
+
+    await expect(processFormSchedule("form-1", now)).resolves.toMatchObject({
+      processed: true,
+      newStatus: "PUBLISHED",
+    });
+
+    expect(mocks.updateCalls.map((call) => call.values)).toEqual([
+      { processedAt: now },
+      CANCELLED_VALUES,
+    ]);
+  });
+
+  it("cancels due schedules of an archived form without applying them", async () => {
+    const now = new Date("2026-06-01T12:00:00.000Z");
+    useSelectRows({
+      formStatus: "ARCHIVED",
+      schedules: [
+        scheduleRow({ id: "schedule-publish", action: "PUBLISH" }),
         scheduleRow({
           id: "schedule-switch",
           action: "SWITCH_SNAPSHOT",
@@ -574,23 +660,55 @@ describe("processFormSchedule", () => {
         }),
       ],
     });
+    useUpdateResults([{ affectedRows: 2 }]);
+
+    const result = await processFormSchedule("form-1", now);
+
+    expect(result).toEqual({
+      processed: true,
+      statusChanged: false,
+      newStatus: "ARCHIVED",
+      message: "Form is archived; due schedules were cancelled",
+    });
+    expect(mocks.lifecycleCalls).toEqual([]);
+    expect(mocks.activateSnapshotInTransaction).not.toHaveBeenCalled();
+    expect(mocks.updateCalls).toEqual([
+      {
+        table: mocks.schema.formSchedule,
+        values: CANCELLED_VALUES,
+        condition: {
+          type: "and",
+          conditions: [
+            { type: "eq", left: "formSchedule.formId", right: "form-1" },
+            { type: "isNull", column: "formSchedule.processedAt" },
+            { type: "lte", left: "formSchedule.triggerAt", right: now },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("does not switch snapshots when the form is archived between transactions", async () => {
+    const now = new Date("2026-06-01T12:00:00.000Z");
+    useSelectRows({
+      formStatus: "PUBLISHED",
+      schedules: [
+        scheduleRow({ action: "SWITCH_SNAPSHOT", snapshotVersion: 2 }),
+      ],
+    });
+    mocks.formLimit
+      .mockResolvedValueOnce([{ id: "form-1", status: "PUBLISHED" }])
+      .mockResolvedValueOnce([{ id: "form-1", status: "ARCHIVED" }]);
     useUpdateResults([{ affectedRows: 1 }]);
-    mocks.activateSnapshotInTransaction.mockRejectedValueOnce(
-      new SnapshotNotFoundError("form-1", 2),
-    );
 
-    await expect(processFormSchedule("form-1", now)).rejects.toThrow(
-      "Snapshot not found for form form-1 version 2",
-    );
+    await expect(processFormSchedule("form-1", now)).resolves.toMatchObject({
+      processed: true,
+      newStatus: "ARCHIVED",
+    });
 
-    expect(mocks.updateCalls).toHaveLength(1);
-    expect(mocks.updateCalls[0]?.table).toBe(mocks.schema.formSchedule);
-    expect(mocks.updateCalls[0]?.values).toEqual({ processedAt: now });
-    expect(mocks.dbTransaction).toHaveBeenCalledTimes(2);
-    expect(mocks.logError).toHaveBeenCalledWith(
-      "SWITCH_SNAPSHOT skipped: snapshot not found",
-      "api",
-      { formId: "form-1", targetVersion: 2 },
-    );
+    expect(mocks.activateSnapshotInTransaction).not.toHaveBeenCalled();
+    expect(mocks.updateCalls.map((call) => call.values)).toEqual([
+      CANCELLED_VALUES,
+    ]);
   });
 });

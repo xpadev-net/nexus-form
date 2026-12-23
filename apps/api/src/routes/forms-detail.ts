@@ -29,6 +29,7 @@ import {
   validateCompletionTargetsForApi,
 } from "../lib/forms/completion-target-validation";
 import { getFormStructure } from "../lib/forms/form-structure-service";
+import { cancelDueSchedulesInTransaction } from "../lib/forms/schedule-processor";
 import { getLatestSnapshot } from "../lib/forms/snapshot-repository";
 import { withFormStructureMutationLock } from "../lib/forms/structure-mutation-lock";
 import { parseValidationRuleSnapshot } from "../lib/forms/validation-rule-repository";
@@ -440,7 +441,12 @@ export const formsDetailRouter = createHonoApp()
     formMutationRateLimit,
     async (c) => {
       const id = c.req.param("id");
-      await db.update(form).set({ status: "DRAFT" }).where(eq(form.id, id));
+      await db.transaction(async (tx) => {
+        await tx.update(form).set({ status: "DRAFT" }).where(eq(form.id, id));
+        // Schedules that came due while the form was archived must not fire
+        // (and republish the form) as soon as it is unarchived.
+        await cancelDueSchedulesInTransaction(tx, id, new Date());
+      });
       return c.json(OkResponseSchema.parse({ ok: true }));
     },
   )

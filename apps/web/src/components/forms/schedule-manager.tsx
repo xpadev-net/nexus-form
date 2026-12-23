@@ -159,7 +159,7 @@ function buildScheduleSummary(data: EntryFormData, snapshots: Snapshot[]) {
     return `${triggerAt} に公開版を ${getSnapshotLabel(
       snapshots,
       data.snapshotVersion,
-    )} へ切り替えます。`;
+    )} へ切り替えます。編集中の下書きは変更されません。`;
   }
 
   return `${triggerAt} にフォームを ${ACTION_LABELS[data.action]} 状態へ切り替えます。`;

@@ -81,6 +81,16 @@ export class SnapshotNotFoundError extends Error {
 }
 
 /**
+ * スナップショットの structureJson が不正で公開できないエラー
+ */
+export class InvalidSnapshotStructureError extends Error {
+  constructor(formId: string, version: number) {
+    super(`Invalid snapshot structure for form ${formId} version ${version}`);
+    this.name = "InvalidSnapshotStructureError";
+  }
+}
+
+/**
  * 保存対象の変更がないエラー
  */
 export class NoChangesError extends Error {

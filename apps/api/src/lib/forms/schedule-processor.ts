@@ -1,13 +1,17 @@
 import { db } from "@nexus-form/database";
 import { form, formSchedule } from "@nexus-form/database/schema";
 import type { FormStatusValue } from "@nexus-form/shared";
-import { and, asc, eq, isNull, lte } from "drizzle-orm";
-import { SnapshotNotFoundError } from "../errors/form-errors";
+import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import {
+  InvalidSnapshotStructureError,
+  SnapshotNotFoundError,
+} from "../errors/form-errors";
 import { logError } from "../logger";
 import {
   activateSnapshotInTransaction,
   transitionPublicationStatusInTransaction,
 } from "./snapshot-repository";
+import type { TransactionClient } from "./types";
 
 const NO_SCHEDULE_CHANGES_MESSAGE = "No schedule changes needed";
 const ALREADY_PROCESSED_MESSAGE =
@@ -29,6 +33,39 @@ function getAffectedRows(updateResult: unknown): number {
   if (typeof header !== "object" || header === null) return 0;
   if (!("affectedRows" in header)) return 0;
   return typeof header.affectedRows === "number" ? header.affectedRows : 0;
+}
+
+/**
+ * Marks a schedule CANCELLED: processedAt earlier than triggerAt is how the
+ * schedule API tells cancelled schedules from executed ones.
+ */
+function cancelledScheduleValues() {
+  return {
+    processedAt: sql`${formSchedule.triggerAt} - INTERVAL 1 SECOND`,
+  };
+}
+
+/**
+ * Cancels every due, unprocessed schedule of a form without applying it.
+ * The caller must already hold the form row lock (lock order: Form ->
+ * FormSchedule).
+ */
+export async function cancelDueSchedulesInTransaction(
+  tx: TransactionClient,
+  formId: string,
+  currentTime: Date,
+): Promise<number> {
+  const result = await tx
+    .update(formSchedule)
+    .set(cancelledScheduleValues())
+    .where(
+      and(
+        eq(formSchedule.formId, formId),
+        isNull(formSchedule.processedAt),
+        lte(formSchedule.triggerAt, currentTime),
+      ),
+    );
+  return getAffectedRows(result);
 }
 
 /**
@@ -81,6 +118,25 @@ export async function processFormSchedule(
           newStatus: existing.status,
           message:
             "Form is locked by another transaction; skipped schedule processing",
+        };
+      }
+
+      // アーカイブ済みフォームの状態や公開版はスケジュールで変更しない。
+      if (foundForm.status === "ARCHIVED") {
+        const cancelled = await cancelDueSchedulesInTransaction(
+          tx,
+          formId,
+          currentTime,
+        );
+        return {
+          snapshotSchedules,
+          processed: cancelled > 0,
+          statusChanged: false,
+          newStatus: foundForm.status,
+          message:
+            cancelled > 0
+              ? "Form is archived; due schedules were cancelled"
+              : "No pending schedules to process",
         };
       }
 
@@ -195,49 +251,80 @@ export async function processFormSchedule(
     let finalResult = scheduleResult;
 
     for (const schedule of snapshotSchedules) {
-      let activated: boolean;
-      try {
-        activated = await db.transaction(async (tx) => {
-          // Keep the same lock order as the due-schedule transaction above:
-          // Form -> FormSchedule. Reversing this order lets concurrent workers
-          // deadlock while one owns each row and waits for the other.
-          const [lockedForm] = await tx
-            .select({ id: form.id })
-            .from(form)
-            .where(eq(form.id, formId))
-            .for("update")
-            .limit(1);
-          if (!lockedForm) throw new Error("Form not found");
+      const outcome = await db.transaction(async (tx) => {
+        // Keep the same lock order as the due-schedule transaction above:
+        // Form -> FormSchedule. Reversing this order lets concurrent workers
+        // deadlock while one owns each row and waits for the other.
+        const [lockedForm] = await tx
+          .select({ id: form.id, status: form.status })
+          .from(form)
+          .where(eq(form.id, formId))
+          .for("update")
+          .limit(1);
+        if (!lockedForm) throw new Error("Form not found");
+        if (lockedForm.status === "ARCHIVED") {
+          await cancelDueSchedulesInTransaction(tx, formId, currentTime);
+          return "archived";
+        }
 
-          const processedResult = await tx
-            .update(formSchedule)
-            .set({ processedAt: currentTime })
-            .where(
-              and(
-                eq(formSchedule.id, schedule.id),
-                isNull(formSchedule.processedAt),
-              ),
-            );
-          if (getAffectedRows(processedResult) === 0) return false;
+        const scheduleCondition = eq(formSchedule.id, schedule.id);
+        const processedResult = await tx
+          .update(formSchedule)
+          .set({ processedAt: currentTime })
+          .where(and(scheduleCondition, isNull(formSchedule.processedAt)));
+        if (getAffectedRows(processedResult) === 0) return "already-processed";
 
+        try {
           await activateSnapshotInTransaction(
             tx,
             formId,
             schedule.snapshotVersion,
+            { preserveDraft: true },
           );
-          return true;
-        });
-      } catch (error) {
-        if (error instanceof SnapshotNotFoundError) {
-          logError("SWITCH_SNAPSHOT skipped: snapshot not found", "api", {
-            formId,
-            targetVersion: schedule.snapshotVersion,
-          });
+          return "activated";
+        } catch (error) {
+          // Both errors are raised before activation writes anything and will
+          // not go away on retry, so keep the claim instead of blocking every
+          // later schedule of this form.
+          if (error instanceof SnapshotNotFoundError) {
+            logError("SWITCH_SNAPSHOT skipped: snapshot not found", "api", {
+              formId,
+              scheduleId: schedule.id,
+              targetVersion: schedule.snapshotVersion,
+            });
+            return "unavailable";
+          }
+          if (error instanceof InvalidSnapshotStructureError) {
+            logError(
+              "SWITCH_SNAPSHOT cancelled: snapshot structure is invalid",
+              "api",
+              {
+                formId,
+                scheduleId: schedule.id,
+                targetVersion: schedule.snapshotVersion,
+              },
+            );
+            await tx
+              .update(formSchedule)
+              .set(cancelledScheduleValues())
+              .where(scheduleCondition);
+            return "unavailable";
+          }
+          throw error;
         }
-        throw error;
+      });
+
+      if (outcome === "archived") {
+        finalResult = {
+          ...finalResult,
+          processed: true,
+          newStatus: "ARCHIVED",
+          message: "Form is archived; due schedules were cancelled",
+        };
+        break;
       }
 
-      if (!activated) {
+      if (outcome === "already-processed") {
         if (finalResult.message === NO_SCHEDULE_CHANGES_MESSAGE) {
           finalResult = {
             ...finalResult,
@@ -245,6 +332,15 @@ export async function processFormSchedule(
             message: ALREADY_PROCESSED_MESSAGE,
           };
         }
+        continue;
+      }
+
+      if (outcome === "unavailable") {
+        finalResult = {
+          ...finalResult,
+          processed: true,
+          message: `Snapshot version ${schedule.snapshotVersion} is unavailable; schedule skipped`,
+        };
         continue;
       }
 

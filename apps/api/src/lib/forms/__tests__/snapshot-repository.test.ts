@@ -23,9 +23,13 @@ vi.mock("../validation-rule-repository", () => ({
 import { db } from "@nexus-form/database";
 import { form } from "@nexus-form/database/schema";
 import { sql } from "drizzle-orm";
-import { FormValidationError } from "../../errors/form-errors";
+import {
+  FormValidationError,
+  InvalidSnapshotStructureError,
+} from "../../errors/form-errors";
 import {
   activateSnapshot,
+  activateSnapshotInTransaction,
   calculateFormDiff,
   checkUnpublishedChanges,
   getActivePublication,
@@ -1050,5 +1054,49 @@ describe("activateSnapshot", () => {
     expect(tx.update).not.toHaveBeenCalled();
     expect(tx.insert).not.toHaveBeenCalled();
     expect(mockReplaceRules).not.toHaveBeenCalled();
+  });
+
+  it("switches the live snapshot without touching the draft when preserveDraft is set", async () => {
+    const { tx, updates } = queueSnapshotActivationTransaction(
+      makeSnapshot({
+        id: "snapshot-old",
+        version: 3,
+        isActive: false,
+        structureJson: DEFAULT_STRUCTURE_JSON,
+      }),
+      8,
+    );
+
+    await expect(
+      activateSnapshotInTransaction(tx as never, "form-1", 3, {
+        preserveDraft: true,
+      }),
+    ).resolves.toMatchObject({ version: 3, isActive: true });
+
+    expect(
+      updates.flatMap((builder) => builder.set.mock.calls.map(([v]) => v)),
+    ).toEqual([
+      { isActive: false },
+      { isActive: true },
+      {
+        publicPasswordGrantGeneration: sql`${form.publicPasswordGrantGeneration} + 1`,
+      },
+    ]);
+    expect(tx.insert).not.toHaveBeenCalled();
+    expect(mockReplaceRules).not.toHaveBeenCalled();
+  });
+
+  it("refuses to put a snapshot with an invalid structure live", async () => {
+    const { tx } = queueSnapshotActivationTransaction(
+      makeSnapshot({ version: 3, isActive: false, structureJson: "{broken" }),
+      8,
+    );
+
+    await expect(
+      activateSnapshotInTransaction(tx as never, "form-1", 3, {
+        preserveDraft: true,
+      }),
+    ).rejects.toBeInstanceOf(InvalidSnapshotStructureError);
+    expect(tx.update).not.toHaveBeenCalled();
   });
 });

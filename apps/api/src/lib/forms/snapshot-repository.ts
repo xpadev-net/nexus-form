@@ -17,6 +17,7 @@ import type {
 } from "../../types/domain/form-snapshot";
 import {
   FormValidationError,
+  InvalidSnapshotStructureError,
   NoChangesError,
   SnapshotNotFoundError,
 } from "../errors/form-errors";
@@ -761,11 +762,17 @@ export async function activateSnapshot(
  * Activates a snapshot and advances the grant generation in the same
  * transaction. The form row is the serialization/idempotency boundary; an
  * already-active target is a true no-op.
+ *
+ * With `preserveDraft`, only the live version changes: the draft content,
+ * structure, validation rules and baseSnapshotVersion stay as they are.
+ * Public rendering, submission and access control read the active snapshot,
+ * so the draft does not have to match it.
  */
 export async function activateSnapshotInTransaction(
   tx: TransactionClient,
   formId: string,
   version: number,
+  options: { preserveDraft?: boolean } = {},
 ): Promise<FormSnapshot> {
   const [lockedForm] = await tx
     .select({ id: form.id })
@@ -786,6 +793,16 @@ export async function activateSnapshotInTransaction(
   if (!target) throw new SnapshotNotFoundError(formId, version);
   if (target.isActive) return rowToSnapshot(target);
 
+  if (options.preserveDraft) {
+    // The draft restore below validates the structure; without it, check here
+    // so a broken snapshot never goes live.
+    try {
+      parseStoredStructure(target.structureJson);
+    } catch {
+      throw new InvalidSnapshotStructureError(formId, version);
+    }
+  }
+
   await tx
     .update(formSnapshot)
     .set({ isActive: false })
@@ -799,12 +816,20 @@ export async function activateSnapshotInTransaction(
   await tx
     .update(form)
     .set({
-      plateContent: target.plateContent,
-      plateContentVersion: sql`${form.plateContentVersion} + 1`,
-      baseSnapshotVersion: version,
+      ...(options.preserveDraft
+        ? {}
+        : {
+            plateContent: target.plateContent,
+            plateContentVersion: sql`${form.plateContentVersion} + 1`,
+            baseSnapshotVersion: version,
+          }),
       publicPasswordGrantGeneration: sql`${form.publicPasswordGrantGeneration} + 1`,
     })
     .where(eq(form.id, formId));
+
+  const activated = rowToSnapshot({ ...target, isActive: true });
+  if (options.preserveDraft) return activated;
+
   await restoreStructureFromSnapshot(
     tx,
     formId,
@@ -818,7 +843,7 @@ export async function activateSnapshotInTransaction(
     tx,
   });
 
-  return rowToSnapshot({ ...target, isActive: true });
+  return activated;
 }
 
 export async function deleteSnapshot(
