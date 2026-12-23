@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ensureNodeIds,
   extractAnswerableQuestionsFromPlateContent,
   extractQuestionsFromPlateContent,
   extractTitleFromChildren,
@@ -652,5 +653,92 @@ describe("removeNestedQuestionsFromPlateContent", () => {
     ]);
     expect(validatePlateContent(sanitized)).toBe(true);
     expect(extractQuestionsFromPlateContent(sanitized)).toHaveLength(1);
+  });
+});
+
+type Children = Array<Record<string, unknown>>;
+
+function p(nodeId: string, text: string) {
+  return { type: "p", nodeId, children: [{ text }] };
+}
+
+describe("ensureNodeIds", () => {
+  it("should add nodeId to nodes without one", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      { type: "p", children: [{ text: "hello" }] },
+      { type: "form_short_text", blockId: "b1", children: [{ text: "q1" }] },
+    ];
+    ensureNodeIds(nodes);
+    expect(typeof nodes[0]?.nodeId).toBe("string");
+    expect((nodes[0]?.nodeId as string).length).toBeGreaterThan(0);
+    expect(nodes[1]?.nodeId).toBe("b1");
+  });
+
+  it("should not overwrite existing nodeId", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      { type: "p", nodeId: "existing", children: [{ text: "" }] },
+    ];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).toBe("existing");
+  });
+
+  it("gives a new quote the ID of the block it wraps", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      { type: "blockquote", children: [p("n1", "a"), p("n2", "b")] },
+    ];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).toBe("n1");
+    expect((nodes[0]?.children as Children)[0]).toHaveProperty("nodeId", "n1");
+  });
+
+  it("shares the ID of a saved quote with its first block", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      { type: "blockquote", nodeId: "n1", children: [p("x", "a")] },
+    ];
+    ensureNodeIds(nodes);
+    expect((nodes[0]?.children as Children)[0]).toHaveProperty("nodeId", "n1");
+  });
+
+  it("gives a new ID to a block that repeats an earlier one", () => {
+    const nodes: Array<Record<string, unknown>> = [p("n1", "a"), p("n1", "b")];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).toBe("n1");
+    expect(nodes[1]?.nodeId).toBe("n1~2");
+  });
+
+  it("numbers repeats of different IDs apart", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      p("n1", "a"),
+      p("n1~2", "b"),
+      p("n1~2", "c"),
+      p("n1", "d"),
+    ];
+    ensureNodeIds(nodes);
+    expect(new Set(nodes.map((node) => node.nodeId)).size).toBe(4);
+    expect(nodes[2]?.nodeId).toBe("n1~2~2");
+  });
+
+  it("shares the ID of a quote with every level nested inside it", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      {
+        type: "blockquote",
+        nodeId: "n1",
+        children: [{ type: "blockquote", children: [p("x", "a")] }],
+      },
+    ];
+    ensureNodeIds(nodes);
+    const inner = (nodes[0]?.children as Children)[0];
+    expect(inner).toHaveProperty("nodeId", "n1");
+    expect((inner?.children as Children)[0]).toHaveProperty("nodeId", "n1");
+  });
+
+  it("does not reuse an ID that another top-level node already has", () => {
+    const nodes: Array<Record<string, unknown>> = [
+      { type: "blockquote", children: [p("n1", "a")] },
+      p("n1", "b"),
+    ];
+    ensureNodeIds(nodes);
+    expect(nodes[0]?.nodeId).not.toBe("n1");
+    expect(nodes[1]?.nodeId).toBe("n1");
   });
 });
