@@ -154,6 +154,9 @@ jobs:
           pnpm --filter @nexus-form/database exec drizzle-kit migrate
 
       - name: Run tests
+        env:
+          # データベースを作成・削除するテスト用。開発用の DATABASE_URL とは分ける
+          TEST_DATABASE_ADMIN_URL: mysql://root:ci_root@127.0.0.1:3306/nexus_form_ci?allowPublicKeyRetrieval=true
         run: pnpm test
 
   e2e-harness:

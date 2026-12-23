@@ -17,7 +17,7 @@ import mysql, { type Pool } from "mysql2/promise";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const migrationTag = "0017_public_grant_generation";
-const databaseUrl = process.env.DATABASE_URL?.trim();
+const databaseUrl = process.env.TEST_DATABASE_ADMIN_URL?.trim();
 
 type CountRow = RowDataPacket & {
   count: number | string;
@@ -52,7 +52,9 @@ function findRepoRoot(startDir: string): string {
 
 function requireDatabaseUrl(): string {
   if (!databaseUrl) {
-    throw new Error("DATABASE_URL is required for MySQL migration tests");
+    throw new Error(
+      "TEST_DATABASE_ADMIN_URL is required for MySQL migration tests",
+    );
   }
   return databaseUrl;
 }

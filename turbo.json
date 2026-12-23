@@ -39,7 +39,7 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "env": ["DATABASE_URL"]
+      "env": ["TEST_DATABASE_ADMIN_URL"]
     },
     "db:generate": {
       "dependsOn": ["^build"],
