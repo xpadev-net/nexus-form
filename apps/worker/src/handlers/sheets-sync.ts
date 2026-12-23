@@ -439,7 +439,10 @@ export const handleSheetsSync = async (job: Job<SheetsSyncJob>) => {
 
   const lockKey = `sheets-sync:${integrationId}`;
 
-  const preparedResponses = await prepareSheetsSyncResponses(formId, responses);
+  // 全件再同期の対象はロック取得後に読み直すため、ここでは準備しない。
+  const initialPrepared = shouldClearSheet
+    ? undefined
+    : await prepareSheetsSyncResponses(formId, responses);
   const activeFormStructure =
     structureSnapshotVersion === undefined && !refreshValidationOutputs
       ? await getActiveFormStructure(formId)
@@ -449,7 +452,7 @@ export const handleSheetsSync = async (job: Job<SheetsSyncJob>) => {
   const validationOutputSnapshotVersion = refreshValidationOutputs
     ? structureSnapshotVersion
     : undefined;
-  const total = preparedResponses.length;
+  let total = responses.length;
   if (
     refreshValidationOutputs &&
     validationOutputSnapshotVersion === undefined
@@ -464,16 +467,22 @@ export const handleSheetsSync = async (job: Job<SheetsSyncJob>) => {
   }
   const validationOutputExportSettings =
     parseValidationOutputExportSettingsFromStructureJson(currentStructureJson);
-  const validationOutputResult = await getValidationOutputsByResponseId({
-    formId,
-    responseIds: preparedResponses.flatMap((prepared) =>
-      prepared.status === "ready" ? [prepared.response.id] : [],
-    ),
-    settings: validationOutputExportSettings,
-    snapshotVersion: validationOutputSnapshotVersion,
-  });
-  const validationOutputsByResponseId =
-    validationOutputResult.outputsByResponseId;
+  const loadValidationOutputs = async (
+    prepared: PreparedSheetsSyncResponse[],
+  ) => {
+    const { outputsByResponseId } = await getValidationOutputsByResponseId({
+      formId,
+      responseIds: prepared.flatMap((item) =>
+        item.status === "ready" ? [item.response.id] : [],
+      ),
+      settings: validationOutputExportSettings,
+      snapshotVersion: validationOutputSnapshotVersion,
+    });
+    return { prepared, outputsByResponseId };
+  };
+  const initialTargets = initialPrepared
+    ? await loadValidationOutputs(initialPrepared)
+    : undefined;
   let processed = 0;
   let skipped = 0;
   let updatedRows = 0;
@@ -486,6 +495,29 @@ export const handleSheetsSync = async (job: Job<SheetsSyncJob>) => {
   return await withRedisLock(
     lockKey,
     async () => {
+      let targets = initialTargets;
+      if (!targets) {
+        // ロック待ちの間に追記された回答は、読み直さないとクリアで消える。
+        const current = await getSheetsSyncTargetResponses({
+          formId,
+          mode,
+          responseId,
+        });
+        if (!current.shouldClearSheet) {
+          throw new Error(
+            `Full sheets sync aborted for integration ${integrationId}: target responses changed`,
+          );
+        }
+        total = current.responses.length;
+        targets = await loadValidationOutputs(
+          await prepareSheetsSyncResponses(formId, current.responses),
+        );
+      }
+      const {
+        prepared: preparedResponses,
+        outputsByResponseId: validationOutputsByResponseId,
+      } = targets;
+
       if (shouldClearSheet) {
         if (preparedResponses.some((prepared) => prepared.status !== "ready")) {
           throw new Error(
@@ -622,7 +654,7 @@ export const handleSheetsSync = async (job: Job<SheetsSyncJob>) => {
         updatedRows,
       };
     },
-    getSheetsSyncLockOptions(total),
+    getSheetsSyncLockOptions(responses.length),
   );
 };
 

@@ -1371,6 +1371,16 @@ describe("handleSheetsSync — write path", () => {
         },
       ],
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [
+        {
+          ...RESPONSE,
+          id: "response-1",
+          responseDataJson: "invalid-json-content",
+        },
+      ],
       [{ id: "response-1" }],
       [],
     );
@@ -1403,6 +1413,16 @@ describe("handleSheetsSync — write path", () => {
         },
       ],
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [
+        {
+          ...RESPONSE,
+          id: "response-1",
+          responseDataJson: '{"block-1":"first"}',
+        },
+      ],
       [{ id: "response-1" }],
       [],
     );
@@ -1431,6 +1451,49 @@ describe("handleSheetsSync — write path", () => {
     expect(mockClearSheet).not.toHaveBeenCalled();
   });
 
+  it("full mode writes responses that arrived before it got the lock", async () => {
+    const first = {
+      ...RESPONSE,
+      id: "response-1",
+      responseDataJson: '{"block-1":"first"}',
+    };
+    const late = { ...first, id: "response-late" };
+    setupHappyPathMocks();
+    setupDbSelect(
+      [INTEGRATION],
+      [first],
+      [],
+      // active form structure lookup
+      [],
+      // read again inside the lock: another response has arrived
+      [first, late],
+      [{ id: "response-1" }, { id: "response-late" }],
+      [],
+    );
+    let selectsBeforeLock = 0;
+    mockWithRedisLock.mockImplementationOnce(async (_key, fn) => {
+      selectsBeforeLock = mockDb.select.mock.calls.length;
+      return await fn();
+    });
+    mockClearSheet.mockResolvedValue({ ok: true, data: {} } as never);
+    mockUpdateRange.mockResolvedValue({ ok: true } as never);
+
+    const result = await handleSheetsSync(
+      makeJob({
+        formId: "form-1",
+        integrationId: "integration-1",
+        mode: "full",
+        responseId: "response-1",
+      }) as never,
+    );
+
+    // integration, first read, plate content and form structure only: the
+    // second read must happen while the lock is held.
+    expect(selectsBeforeLock).toBe(4);
+    expect(result).toMatchObject({ total: 2 });
+    expect(mockAppendRows.mock.calls[0]?.[1].rows).toHaveLength(2);
+  });
+
   it("full mode clears the sheet and rewrites all historical responses", async () => {
     setupDbSelect(
       // 1. formIntegration lookup
@@ -1450,6 +1513,21 @@ describe("handleSheetsSync — write path", () => {
       ],
       // 3. plate content lookup
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [
+        {
+          ...RESPONSE,
+          id: "response-1",
+          responseDataJson: '{"block-1":"first"}',
+        },
+        {
+          ...RESPONSE,
+          id: "response-2",
+          responseDataJson: '{"block-1":"second"}',
+        },
+      ],
       // 4. uniqueness-score cohort query, using the same stable order
       [{ id: "response-1" }, { id: "response-2" }],
       // 5. fingerprint detail query for the cohort
@@ -1576,7 +1654,7 @@ describe("handleSheetsSync — write path", () => {
       DONE_IDEMPOTENCY_TTL_SECONDS,
       "done",
     );
-    expect(mockDb.select).toHaveBeenCalledTimes(7);
+    expect(mockDb.select).toHaveBeenCalledTimes(8);
     expect(lockReleased).toBe(true);
     expect(job.updateProgress).toHaveBeenLastCalledWith({
       processed: 2,
@@ -1604,6 +1682,21 @@ describe("handleSheetsSync — write path", () => {
       ],
       // 3. plate content lookup
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [
+        {
+          ...RESPONSE,
+          id: "response-1",
+          responseDataJson: '{"block-1":"first"}',
+        },
+        {
+          ...RESPONSE,
+          id: "response-3",
+          responseDataJson: '{"block-1":"third"}',
+        },
+      ],
       // 4. uniqueness-score cohort query, using only current response ids
       [{ id: "response-1" }, { id: "response-3" }],
       // 5. fingerprint detail query for the cohort
@@ -1667,7 +1760,17 @@ describe("handleSheetsSync — write path", () => {
     }));
     const cohort = responses.map((response) => ({ id: response.id }));
 
-    setupDbSelect([INTEGRATION], responses, [], cohort, []);
+    setupDbSelect(
+      [INTEGRATION],
+      responses,
+      [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      responses,
+      cohort,
+      [],
+    );
     mockGetOAuthToken.mockResolvedValue(TOKEN as never);
     mockRefreshTokenIfNeeded.mockResolvedValue(TOKEN as never);
     mockWithRedisLock.mockImplementation(async (_key, fn) => fn());
@@ -1729,7 +1832,17 @@ describe("handleSheetsSync — write path", () => {
     }));
     const cohort = responses.map((response) => ({ id: response.id }));
 
-    setupDbSelect([INTEGRATION], responses, [], cohort, []);
+    setupDbSelect(
+      [INTEGRATION],
+      responses,
+      [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      responses,
+      cohort,
+      [],
+    );
     mockGetOAuthToken.mockResolvedValue(TOKEN as never);
     mockRefreshTokenIfNeeded.mockResolvedValue(TOKEN as never);
     mockWithRedisLock.mockImplementation(async (_key, fn) => fn());
@@ -1776,6 +1889,10 @@ describe("handleSheetsSync — write path", () => {
       [INTEGRATION],
       [{ ...RESPONSE, id: "response-1", responseDataJson: "{}" }],
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [{ ...RESPONSE, id: "response-1", responseDataJson: "{}" }],
       [{ id: "response-1" }],
       [],
     );
@@ -1833,7 +1950,17 @@ describe("handleSheetsSync — write path", () => {
     }));
     const cohort = responses.map((response) => ({ id: response.id }));
 
-    setupDbSelect([INTEGRATION], responses, [], cohort, []);
+    setupDbSelect(
+      [INTEGRATION],
+      responses,
+      [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      responses,
+      cohort,
+      [],
+    );
     mockGetOAuthToken.mockResolvedValue(TOKEN as never);
     mockRefreshTokenIfNeeded.mockResolvedValue(TOKEN as never);
     mockWithRedisLock.mockImplementation(async (_key, fn) => fn());
@@ -1875,7 +2002,17 @@ describe("handleSheetsSync — write path", () => {
     // Retry: shouldClearSheet is recomputed as true again, so the sheet is
     // re-cleared and every idempotency key is deleted again before the
     // batch is rebuilt and appended from scratch — no duplicate rows.
-    setupDbSelect([INTEGRATION], responses, [], cohort, []);
+    setupDbSelect(
+      [INTEGRATION],
+      responses,
+      [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      responses,
+      cohort,
+      [],
+    );
     mockAppendRows.mockReset();
     mockAppendRows.mockResolvedValue({
       ok: true,
@@ -1918,6 +2055,21 @@ describe("handleSheetsSync — write path", () => {
       ],
       // 3. plate content lookup
       [],
+      // active form structure lookup
+      [],
+      // full-mode targets are read again inside the lock
+      [
+        {
+          ...RESPONSE,
+          id: "response-1",
+          responseDataJson: '{"block-1":"first"}',
+        },
+        {
+          ...RESPONSE,
+          id: "response-2",
+          responseDataJson: '{"block-2":"second-field"}',
+        },
+      ],
       // 4. uniqueness-score cohort query
       [{ id: "response-1" }, { id: "response-2" }],
       // 5. fingerprint detail query for the cohort
