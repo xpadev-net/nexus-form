@@ -13,6 +13,9 @@ const MAX_MERGE_RETRIES = 3;
 interface ConflictState {
   result: MergePlateResult;
   remoteVersion: number;
+  /** マージに使ったローカル内容と相手の内容 */
+  localContent: string;
+  remoteContent: string;
   generation: number;
 }
 
@@ -156,6 +159,8 @@ export function usePlateMerge({
         setCurrentConflictState({
           result: mergeResult,
           remoteVersion: remote.version,
+          localContent,
+          remoteContent: remote.plateContent,
           generation: mergeGeneration,
         });
         onConflict();
@@ -273,10 +278,11 @@ export function usePlateMerge({
         if (isStaleMerge()) return;
         if (saveResult && "plateContentVersion" in saveResult) {
           setCurrentConflictState(null);
+          // エディタは解決前のローカル内容を表示しているので、それを渡す。
           onMergeSuccess(
             mergedJson,
             saveResult.plateContentVersion,
-            mergedJson,
+            currentConflictState.localContent,
           );
           toast.success("競合を解決しました");
         } else {
@@ -291,10 +297,10 @@ export function usePlateMerge({
           // Preserve the conflict resolution result as the local value
           // so the subsequent attemptMerge uses it instead of stale editor state
           setCurrentEditorValue(mergedJson);
-          // Update base to the resolved state so the retry merge only surfaces
-          // changes made *after* the resolution, not re-conflicts from the
-          // first remote.
-          baseContentRef.current = mergedJson;
+          // The resolution already accounts for the first remote, so that is
+          // the common ancestor: the retry merge only applies later changes.
+          // (Using the resolved state as base would discard the resolution.)
+          baseContentRef.current = currentConflictState.remoteContent;
           setCurrentConflictState(null);
           // Release guard before recursive call
           isMergingRef.current = false;
