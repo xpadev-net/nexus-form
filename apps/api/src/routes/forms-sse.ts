@@ -17,6 +17,7 @@ import {
 import type { Context } from "hono";
 import { streamSSE } from "hono/streaming";
 import Redis from "ioredis";
+import { closeCollabConnections } from "../lib/collab/connections";
 import { checkFormPermissionLevel, withDualFormAuth } from "../lib/dual-auth";
 import { createHonoApp, type Env } from "../lib/hono";
 import { logError, logWarn } from "../lib/logger";
@@ -653,6 +654,7 @@ const sseChannelRegistry = createSseChannelRegistry();
 export async function closeLocalSseConnectionsForAccessRevoked(
   event: SseAccessRevokedEvent,
 ): Promise<number> {
+  closeCollabConnections(event.formId);
   return await sseChannelRegistry.closeAccessRevoked(event);
 }
 

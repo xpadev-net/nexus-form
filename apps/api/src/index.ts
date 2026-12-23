@@ -20,6 +20,7 @@ import { HTTPException } from "hono/http-exception";
 import { ZodError } from "zod";
 import { auth } from "./lib/auth";
 import { closeRedisClient, getRedisClient } from "./lib/cache/redis-client";
+import { startCollabServer } from "./lib/collab/server";
 import {
   assertProductionCorsOriginsConfigured,
   getCorsOrigins,
@@ -253,6 +254,8 @@ async function startServer() {
     port,
   });
 
+  const collab = startCollabServer(server, corsOrigins);
+
   const { shutdown } = createApiGracefulShutdown({
     server,
     timeoutMs: SHUTDOWN_TIMEOUT_MS,
@@ -263,7 +266,10 @@ async function startServer() {
       await pluginStartupHandle?.stop();
     },
     closeQueues,
-    closeSseSubscribers,
+    closeSseSubscribers: async () => {
+      // WebSocket は HTTP サーバーの close を止めるため、先に保存して閉じる
+      await Promise.all([closeSseSubscribers(), collab.destroy()]);
+    },
     closePublisher,
     closeRedisClient,
     closeDatabase,
