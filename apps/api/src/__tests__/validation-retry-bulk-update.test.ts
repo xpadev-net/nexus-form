@@ -243,6 +243,7 @@ function retryTarget(id: string) {
     referencedBlockId: `block-${id}`,
     service: "discord",
     status: "FAILED" as const,
+    errorCode: null,
     formId: "form-1",
     snapshotVersion: 3,
     liveRuleType: "member",
@@ -412,6 +413,33 @@ describe("R6-M9: validation retry bulk updates", () => {
         minimumLeaseExpiry,
       );
     }
+  });
+
+  it("retries a blank-answer MISSING but not a deleted-question one", async () => {
+    const { enqueueValidationRetries } = await import(
+      "../routes/forms-responses"
+    );
+
+    const result = await enqueueValidationRetries([
+      {
+        ...retryTarget("result-1"),
+        status: "MISSING",
+        errorCode: "REFERENCED_VALUE_EMPTY",
+      },
+      {
+        ...retryTarget("result-2"),
+        status: "MISSING",
+        errorCode: "REFERENCED_BLOCK_MISSING",
+      },
+    ]);
+
+    expect(result).toMatchObject({ enqueuedCount: 1, skippedCount: 1 });
+    expect(mocks.queueAdd).toHaveBeenCalledTimes(1);
+    expect(mocks.queueAdd).toHaveBeenCalledWith(
+      "validate-discord",
+      expect.objectContaining({ responseId: "response-result-1" }),
+      expect.anything(),
+    );
   });
 
   it("does not enqueue when another retry already claimed the result", async () => {

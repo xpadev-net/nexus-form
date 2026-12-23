@@ -1258,16 +1258,20 @@ export async function enqueueValidationRetries(
     referencedBlockId: string;
     service: string | null;
     status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "MISSING";
+    errorCode: string | null;
     formId: string;
     snapshotVersion: number | null;
     liveRuleType: string | null;
     liveConfigJson: unknown;
   }>,
 ): Promise<{ jobIds: string[]; enqueuedCount: number; skippedCount: number }> {
-  // MISSING は参照ブロック自体が存在しないため retry 不可。
-  const retryable = results.filter((r) => r.status !== "MISSING");
+  // 参照ブロック自体が存在しない MISSING は retry 不可。
+  // 未回答による MISSING は、回答が追記されていれば検証できる。
+  const isBlockMissing = (r: (typeof results)[number]) =>
+    r.status === "MISSING" && r.errorCode !== "REFERENCED_VALUE_EMPTY";
+  const retryable = results.filter((r) => !isBlockMissing(r));
   for (const r of results) {
-    if (r.status === "MISSING") {
+    if (isBlockMissing(r)) {
       logWarn(
         "Skipping validation retry because referenced block is missing",
         "forms-responses",
@@ -3358,6 +3362,7 @@ export const formsResponsesRouter = createHonoApp()
           referencedBlockId: externalServiceValidationResult.referencedBlockId,
           service: externalServiceValidationResult.service,
           status: externalServiceValidationResult.status,
+          errorCode: externalServiceValidationResult.errorCode,
           snapshotVersion: externalServiceValidationResult.snapshotVersion,
           formId: formResponse.formId,
           liveRuleType: formValidationRule.ruleType,
@@ -3485,6 +3490,7 @@ export const formsResponsesRouter = createHonoApp()
           referencedBlockId: externalServiceValidationResult.referencedBlockId,
           service: externalServiceValidationResult.service,
           status: externalServiceValidationResult.status,
+          errorCode: externalServiceValidationResult.errorCode,
           snapshotVersion: externalServiceValidationResult.snapshotVersion,
           formId: formResponse.formId,
           liveRuleType: formValidationRule.ruleType,
