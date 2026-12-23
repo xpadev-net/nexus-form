@@ -464,6 +464,18 @@ function aggregateChoice(
 
 // ===== スケールブロック (linear_scale, rating) =====
 
+function isScaleValue(
+  value: number,
+  min: number,
+  max: number,
+  step: number,
+): boolean {
+  const safeStep = step > 0 ? step : 1;
+  return (
+    value >= min && value <= max && Number.isInteger((value - min) / safeStep)
+  );
+}
+
 function aggregateScale(
   block: BlockInfo,
   responses: ParsedResponse[],
@@ -489,14 +501,15 @@ function aggregateScale(
       if (item.value === undefined || item.value === null) continue;
       totalResponses++;
       const numVal = Number(item.value);
-      if (!Number.isNaN(numVal) && valueCounts.has(numVal)) {
+      // 列挙の上限を超える目盛りの回答も数える。
+      if (valueCounts.has(numVal) || isScaleValue(numVal, min, max, step)) {
         valueCounts.set(numVal, (valueCounts.get(numVal) ?? 0) + 1);
       }
     }
   }
 
   const options: ChoiceOptionAnalytics[] = [];
-  for (const [val, cnt] of valueCounts) {
+  for (const [val, cnt] of [...valueCounts].sort(([a], [b]) => a - b)) {
     options.push({
       label: String(val),
       count: cnt,

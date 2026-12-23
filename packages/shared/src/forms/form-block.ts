@@ -354,7 +354,8 @@ export const LinearScaleValidationConfig = BaseValidationConfig.extend({
   max: z.number(),
   minLabel: z.string().optional(),
   maxLabel: z.string().optional(),
-  step: z.number().min(1).default(1),
+  // 保存済みの 0 などは表示・集計と同じく 1 とみなし、回答の送信を止めない。
+  step: z.number().min(1).default(1).catch(1),
 });
 
 export type LinearScaleValidationConfig = z.infer<
