@@ -1751,6 +1751,68 @@ describe("handleSheetsSync — write path", () => {
     expect(appendedRows.flat()).not.toContain("response-deleted");
   });
 
+  describe("uniqueness scoring of many responses", () => {
+    /** ロック取得直後に予約した処理を、スコア計算の途中で割り込ませる */
+    function setupScoring(onNextTick: () => void) {
+      const responses = Array.from({ length: 60 }, (_, i) => ({
+        ...RESPONSE,
+        id: `response-${i}`,
+        responseDataJson: "{}",
+      }));
+      setupHappyPathMocks();
+      setupDbSelect(
+        [INTEGRATION],
+        responses,
+        [],
+        // active form structure lookup
+        [],
+        // read again inside the lock
+        responses,
+        responses.map((response) => ({ id: response.id })),
+        [],
+      );
+      mockWithRedisLock.mockImplementationOnce(async (_key, fn) => {
+        setImmediate(onNextTick);
+        return await fn();
+      });
+      mockUpdateRange.mockResolvedValue({ ok: true } as never);
+      return makeJob({
+        formId: "form-1",
+        integrationId: "integration-1",
+        mode: "full",
+        responseId: "response-0",
+      }) as never;
+    }
+
+    it("lets other callbacks run before it finishes", async () => {
+      let ran = false;
+      let ranBeforeClear = false;
+      const job = setupScoring(() => {
+        ran = true;
+      });
+      mockClearSheet.mockImplementation(async () => {
+        ranBeforeClear = ran;
+        return { ok: true, data: {} } as never;
+      });
+
+      await handleSheetsSync(job);
+
+      expect(ranBeforeClear).toBe(true);
+    });
+
+    it("stops before writing the sheet when the worker shuts down", async () => {
+      const job = setupScoring(() => {
+        shutdownSignalMock.abort(
+          new DOMException("Worker shutdown", "AbortError"),
+        );
+      });
+
+      await expect(handleSheetsSync(job)).rejects.toThrow("Worker shutdown");
+      expect(mockClearSheet).not.toHaveBeenCalled();
+      expect(mockAppendRows).not.toHaveBeenCalled();
+    });
+  });
+
   it("full mode batches appends across multiple chunks when response count exceeds the chunk size", async () => {
     const responseCount = FULL_RESYNC_APPEND_CHUNK_SIZE + 5;
     const responses = Array.from({ length: responseCount }, (_, i) => ({

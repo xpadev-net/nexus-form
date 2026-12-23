@@ -1989,13 +1989,21 @@ async function calculateUniquenessScoreMap(
   const fingerprints = responses.map(toComparableFingerprint);
   const similaritySums = new Array<number>(responses.length).fill(0);
   const sessionCounts = new Map<string, number>();
-
-  for (const [i, first] of fingerprints.entries()) {
-    const sessionId = responses[i]?.sessionId?.trim();
+  for (const response of responses) {
+    const sessionId = response.sessionId?.trim();
     if (sessionId) {
       sessionCounts.set(sessionId, (sessionCounts.get(sessionId) ?? 0) + 1);
     }
+  }
+  // 同じセッションの回答が複数あれば 0 で確定し、比較結果を使わない。
+  const sharesSession = responses.map(
+    (response) =>
+      (sessionCounts.get(response.sessionId?.trim() ?? "") ?? 0) > 1,
+  );
+
+  for (const [i, first] of fingerprints.entries()) {
     for (let j = i + 1; j < fingerprints.length; j++) {
+      if (sharesSession[i] && sharesSession[j]) continue;
       const second = fingerprints[j];
       if (!second) continue;
       const similarity = calculateSimilarity(first, second);
@@ -2011,12 +2019,11 @@ async function calculateUniquenessScoreMap(
   return new Map(
     responses.map((response, i) => {
       if (responses.length <= 1) return [response.id, 1];
-      const sessionId = response.sessionId?.trim();
-      if (sessionId && (sessionCounts.get(sessionId) ?? 0) > 1) {
-        return [response.id, 0];
-      }
+      if (sharesSession[i]) return [response.id, 0];
       const average = (similaritySums[i] ?? 0) / (responses.length - 1);
-      return [response.id, Math.max(0, Math.min(1, 1 - average))];
+      // 加算順で生じる末尾の誤差が、評価の境界判定を変えないように丸める。
+      const score = Math.round((1 - average) * 1e12) / 1e12;
+      return [response.id, Math.max(0, Math.min(1, score))];
     }),
   );
 }
