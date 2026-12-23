@@ -4,8 +4,9 @@ import { sanitizeAuthRedirect } from "@/lib/auth-redirect";
 
 export const Route = createFileRoute("/login")({
   component: SignInPage,
-  validateSearch: (search): { redirect?: string } => {
-    const redirect = sanitizeAuthRedirect(search.redirect);
-    return redirect ? { redirect } : {};
-  },
+  // The router merges this result over the raw search, so an unsafe value has to
+  // be overwritten with an explicit undefined instead of being omitted.
+  validateSearch: (search): { redirect?: string } => ({
+    redirect: sanitizeAuthRedirect(search.redirect),
+  }),
 });

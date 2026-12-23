@@ -15,6 +15,8 @@ export function sanitizeAuthRedirect(value: unknown): string | undefined {
     if (url.origin !== AUTH_REDIRECT_BASE_URL) return undefined;
 
     const target = `${url.pathname}${url.search}${url.hash}`;
+    // Dot segments ("/..//host") can normalize to a protocol-relative URL.
+    if (target.startsWith("//")) return undefined;
     if (url.pathname === "/login" || url.pathname.startsWith("/login/")) {
       return undefined;
     }
