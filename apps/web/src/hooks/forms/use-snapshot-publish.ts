@@ -5,7 +5,6 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { RESTORE_EDIT_EVENT } from "@/hooks/forms/events";
 import { client, rpc } from "@/lib/api";
 import {
   formAccessControlStructureQueryKey,
@@ -96,20 +95,12 @@ export const useSnapshotPublish = (formId: string | null | undefined) => {
           : "公開版スナップショットのリセットに失敗しました",
       );
     },
-    onSuccess: async (data) => {
+    onSuccess: async () => {
       if (!formId) return;
       const targetFormId = formId;
       await queryClient.cancelQueries({
         queryKey: ["formContent", targetFormId],
       });
-      window.dispatchEvent(
-        new CustomEvent(RESTORE_EDIT_EVENT, {
-          detail: {
-            formId: targetFormId,
-            plateContent: data.plateContent,
-          },
-        }),
-      );
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: formDiffQueryKey(targetFormId),

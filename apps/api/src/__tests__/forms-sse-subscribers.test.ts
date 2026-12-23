@@ -202,7 +202,7 @@ describe("SSE channel subscriber registry", () => {
     });
 
     await registry.attach("form:validation:form-1", createClient());
-    await registry.attach("form:editor:form-1", createClient());
+    await registry.attach("form:validation:form-2", createClient());
 
     await registry.closeAll();
 
@@ -213,7 +213,7 @@ describe("SSE channel subscriber registry", () => {
     );
     expect(subscribers[1]?.unsubscribe).toHaveBeenCalledTimes(1);
     expect(subscribers[1]?.unsubscribe).toHaveBeenCalledWith(
-      "form:editor:form-1",
+      "form:validation:form-2",
     );
     expect(
       subscribers.every(
@@ -1063,13 +1063,13 @@ describe("SSE channel subscriber registry", () => {
       return subscriber;
     });
     const validationClient = createClient();
-    const editorClient = createClient();
+    const secondValidationClient = createClient();
     const otherFormClient = createClient();
 
     await registry.attach("form:validation:form-1", validationClient, {
       userId: "user-1",
     });
-    await registry.attach("form:editor:form-1", editorClient, {
+    await registry.attach("form:validation:form-1", secondValidationClient, {
       userId: "user-2",
     });
     await registry.attach("form:validation:form-2", otherFormClient, {
@@ -1086,7 +1086,7 @@ describe("SSE channel subscriber registry", () => {
     ).resolves.toBe(2);
 
     expect(validationClient.close).toHaveBeenCalledTimes(1);
-    expect(editorClient.close).toHaveBeenCalledTimes(1);
+    expect(secondValidationClient.close).toHaveBeenCalledTimes(1);
     expect(otherFormClient.close).not.toHaveBeenCalled();
   });
 

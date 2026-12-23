@@ -80,10 +80,7 @@ function extractBearerToken(authHeader: string | null): string | null {
 function isShareLinkQueryAuthAllowed(c: Context): boolean {
   if (c.req.method.toUpperCase() !== "GET") return false;
   const pathname = new URL(c.req.url).pathname;
-  return (
-    pathname.endsWith("/responses/events") ||
-    pathname.endsWith("/editor/events")
-  );
+  return pathname.endsWith("/responses/events");
 }
 
 function extractShareLinkToken(c: Context): string | null {

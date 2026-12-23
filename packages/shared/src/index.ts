@@ -195,14 +195,6 @@ export {
   validatePlateContent,
 } from "./plate-content-utils";
 export type {
-  MergePlateResult,
-  PlateNodeConflict,
-} from "./plate-merge";
-export {
-  applyConflictResolutions,
-  mergePlateContent,
-} from "./plate-merge";
-export type {
   ResponseDisplayItem,
   ResponseLabelBlock,
   ResponseLabelLookupByQuestion,
@@ -290,15 +282,11 @@ export {
   securityPlanEntrySchema,
 } from "./security-exchange";
 export type {
-  EditorSSEEvent,
   SseAccessRevokedEvent,
   SseAccessRevokeTarget,
   ValidationSSEEvent,
 } from "./sse-events";
 export {
-  EDITOR_CHANNEL_PREFIX,
-  EditorSSEEventSchema,
-  getEditorChannel,
   getValidationChannel,
   parseSseAccessRevokedEvent,
   SseAccessRevokedEventSchema,

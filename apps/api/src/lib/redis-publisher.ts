@@ -1,27 +1,23 @@
 /**
  * API 用 Redis Pub/Sub パブリッシャー
  *
- * ブロック変更・セッション変更イベントを form:editor:{formId} チャネルに配信する
+ * フォームへのアクセス権の剥奪を、接続中のクライアントを持つインスタンスに通知する
  */
 
 import type { RedisPublisherClient } from "@nexus-form/integrations";
-import { createRedisPublisher } from "@nexus-form/integrations";
 import type {
-  EditorSSEEvent,
   SseAccessRevokedEvent,
   SseAccessRevokeTarget,
 } from "@nexus-form/shared";
-import { getEditorChannel, getValidationChannel } from "@nexus-form/shared";
+import { getValidationChannel } from "@nexus-form/shared";
 import Redis from "ioredis";
 import { closeLocalSseConnectionsForAccessRevoked } from "../routes/forms-sse";
 import {
   COLLAB_REVOKED_CHANNEL,
   closeCollabConnections,
 } from "./collab/connections";
-import { logError, logInfo } from "./logger";
+import { logError } from "./logger";
 import { getRedisConnection } from "./redis";
-
-let hasLoggedInit = false;
 
 function createPublisherClient(): RedisPublisherClient | null {
   // Redis 環境変数が設定されていない場合は null を返す
@@ -46,35 +42,6 @@ function createPublisherClient(): RedisPublisherClient | null {
     ...rest,
     maxRetriesPerRequest: 3,
   });
-}
-
-const editorEventPublisher = createRedisPublisher<EditorSSEEvent>({
-  createClient: createPublisherClient,
-  resolveChannel: (event) => getEditorChannel(event.formId),
-  onConnectionError: (error) => {
-    logError("Redis publisher connection error", "service", {
-      error: error.message,
-    });
-  },
-  onInit: () => {
-    if (hasLoggedInit) return;
-    hasLoggedInit = true;
-    logInfo("Redis publisher initialized", "service", {});
-  },
-  onPublishError: (error, event) => {
-    logError("Failed to publish editor event", "service", {
-      error: error instanceof Error ? error.message : String(error),
-      eventType: event.type,
-      formId: event.formId,
-    });
-  },
-});
-
-/**
- * エディタイベント（ブロック変更・セッション変更）を publish する
- */
-export async function publishEditorEvent(event: EditorSSEEvent): Promise<void> {
-  await editorEventPublisher.publish(event);
 }
 
 function describeAccessRevokeTarget(
@@ -103,7 +70,7 @@ function serializeAccessRevokedEvent(event: SseAccessRevokedEvent): string {
 /**
  * Notifies active SSE subscribers that a user's form access was revoked.
  *
- * Publishes to both editor and validation channels so open streams disconnect.
+ * Publishes to the validation and collaboration channels so open connections close.
  */
 export async function publishSseAccessRevoked(
   formId: string,
@@ -146,10 +113,9 @@ export async function publishSseAccessRevoked(
 
   if (!client) return;
 
-  const channels = [getEditorChannel(formId), getValidationChannel(formId)];
   try {
     await Promise.all([
-      ...channels.map((channel) => client.publish(channel, payload)),
+      client.publish(getValidationChannel(formId), payload),
       client.publish(COLLAB_REVOKED_CHANNEL, formId),
     ]);
   } catch (error) {
@@ -161,13 +127,5 @@ export async function publishSseAccessRevoked(
     });
   } finally {
     await client.quit().catch(() => undefined);
-  }
-}
-
-export async function closePublisher(): Promise<void> {
-  try {
-    await editorEventPublisher.close();
-  } finally {
-    hasLoggedInit = false;
   }
 }

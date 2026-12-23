@@ -9,7 +9,6 @@ import {
   validateCompletionTargetsForApi,
 } from "../lib/forms/completion-target-validation";
 import { createHonoApp } from "../lib/hono";
-import { publishEditorEvent } from "../lib/redis-publisher";
 
 const MAX_CONTENT_BYTES = 5 * 1024 * 1024; // 5 MB in bytes
 
@@ -173,19 +172,6 @@ export const formsContentRouter = createHonoApp()
           409,
         );
       }
-
-      // Publish SSE event for real-time sync (non-blocking — DB update already succeeded).
-      // publishEditorEvent handles errors internally and logs them via logError,
-      // so no additional .catch() is needed here.
-      const authCtx = c.get("dualAuthContext");
-      const userId = authCtx?.user_id ?? "unknown";
-      void publishEditorEvent({
-        type: "document_changed",
-        formId: id,
-        updatedBy: userId,
-        version: expectedVersion + 1,
-        timestamp: new Date().toISOString(),
-      });
 
       return c.json(
         FormContentSaveResponseSchema.parse({

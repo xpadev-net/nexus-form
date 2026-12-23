@@ -16,7 +16,6 @@ export interface ApiGracefulShutdownOptions {
   stopPluginDriftGuard?: () => Promise<void>;
   closeQueues: () => Promise<void>;
   closeSseSubscribers?: () => Promise<void>;
-  closePublisher: () => Promise<void>;
   closeRedisClient: () => Promise<void>;
   closeDatabase: () => Promise<void>;
   flushSentry: () => Promise<void>;
@@ -91,7 +90,6 @@ export function createApiGracefulShutdown({
   stopPluginDriftGuard = async () => undefined,
   closeQueues,
   closeSseSubscribers = async () => undefined,
-  closePublisher,
   closeRedisClient,
   closeDatabase,
   flushSentry,
@@ -196,14 +194,6 @@ export function createApiGracefulShutdown({
       );
       cleanupResults.push(
         await runCleanupStep("close queues", closeQueues, logger, captureError),
-      );
-      cleanupResults.push(
-        await runCleanupStep(
-          "close Redis publisher",
-          closePublisher,
-          logger,
-          captureError,
-        ),
       );
       cleanupResults.push(
         await runCleanupStep(

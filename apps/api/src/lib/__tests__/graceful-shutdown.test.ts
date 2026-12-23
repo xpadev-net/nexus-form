@@ -51,7 +51,7 @@ describe("createApiGracefulShutdown", () => {
   it("closes SSE subscribers before draining HTTP and exits cleanly", async () => {
     const events: string[] = [];
     const queuesClosed = createDeferred();
-    const publisherClosed = createDeferred();
+    const redisClosed = createDeferred();
     const server = {
       close: vi.fn((callback: (error?: Error) => void) => {
         events.push("server");
@@ -69,13 +69,10 @@ describe("createApiGracefulShutdown", () => {
       events.push("queues");
       return queuesClosed.promise;
     });
-    const closePublisher = vi.fn().mockImplementation(() => {
-      events.push("publisher");
-      return publisherClosed.promise;
+    const closeRedisClient = vi.fn().mockImplementation(() => {
+      events.push("redis");
+      return redisClosed.promise;
     });
-    const closeRedisClient = vi
-      .fn()
-      .mockImplementation(async () => events.push("redis"));
     const closeDatabase = vi
       .fn()
       .mockImplementation(async () => events.push("database"));
@@ -89,7 +86,6 @@ describe("createApiGracefulShutdown", () => {
       stopPluginDriftGuard,
       closeQueues,
       closeSseSubscribers,
-      closePublisher,
       closeRedisClient,
       closeDatabase,
       flushSentry,
@@ -104,23 +100,21 @@ describe("createApiGracefulShutdown", () => {
     expect(closeSseSubscribers).toHaveBeenCalledTimes(1);
     expect(server.close).toHaveBeenCalledTimes(1);
     expect(closeQueues).toHaveBeenCalledTimes(1);
-    expect(closePublisher).not.toHaveBeenCalled();
     expect(closeRedisClient).not.toHaveBeenCalled();
 
     queuesClosed.resolve();
     await waitForAsyncWork();
 
-    expect(closePublisher).toHaveBeenCalledTimes(1);
-    expect(closeRedisClient).not.toHaveBeenCalled();
+    expect(closeRedisClient).toHaveBeenCalledTimes(1);
+    expect(closeDatabase).not.toHaveBeenCalled();
 
-    publisherClosed.resolve();
+    redisClosed.resolve();
     await shutdownPromise;
 
     expect(stopServiceMonitor).toHaveBeenCalledTimes(1);
     expect(server.close).toHaveBeenCalledTimes(1);
     expect(closeSseSubscribers).toHaveBeenCalledTimes(1);
     expect(closeQueues).toHaveBeenCalledTimes(1);
-    expect(closePublisher).toHaveBeenCalledTimes(1);
     expect(closeRedisClient).toHaveBeenCalledTimes(1);
     expect(stopPluginDriftGuard).toHaveBeenCalledTimes(1);
     expect(closeDatabase).toHaveBeenCalledTimes(1);
@@ -132,7 +126,6 @@ describe("createApiGracefulShutdown", () => {
       "monitor",
       "plugin",
       "queues",
-      "publisher",
       "redis",
       "database",
     ]);
@@ -142,7 +135,6 @@ describe("createApiGracefulShutdown", () => {
     const shutdownError = new Error("queue close failed");
     const closeQueues = vi.fn().mockRejectedValue(shutdownError);
     const closeSseSubscribers = vi.fn().mockResolvedValue(undefined);
-    const closePublisher = vi.fn().mockResolvedValue(undefined);
     const closeRedisClient = vi.fn().mockResolvedValue(undefined);
     const closeDatabase = vi.fn().mockResolvedValue(undefined);
     const flushSentry = vi.fn().mockResolvedValue(undefined);
@@ -157,7 +149,6 @@ describe("createApiGracefulShutdown", () => {
       stopServiceMonitor: vi.fn(),
       closeQueues,
       closeSseSubscribers,
-      closePublisher,
       closeRedisClient,
       closeDatabase,
       flushSentry,
@@ -170,7 +161,6 @@ describe("createApiGracefulShutdown", () => {
 
     expect(captureError).toHaveBeenCalledWith(shutdownError);
     expect(closeSseSubscribers).toHaveBeenCalledTimes(1);
-    expect(closePublisher).toHaveBeenCalledTimes(1);
     expect(closeRedisClient).toHaveBeenCalledTimes(1);
     expect(closeDatabase).toHaveBeenCalledTimes(1);
     expect(flushSentry).toHaveBeenCalledTimes(1);
@@ -191,7 +181,6 @@ describe("createApiGracefulShutdown", () => {
       stopServiceMonitor: vi.fn(),
       closeSseSubscribers: vi.fn().mockResolvedValue(undefined),
       closeQueues: vi.fn().mockResolvedValue(undefined),
-      closePublisher: vi.fn().mockResolvedValue(undefined),
       closeRedisClient: vi.fn().mockResolvedValue(undefined),
       closeDatabase: vi.fn().mockResolvedValue(undefined),
       flushSentry: vi.fn().mockResolvedValue(undefined),

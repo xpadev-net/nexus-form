@@ -1,8 +1,7 @@
 /**
  * SSE イベントの Zod スキーマ・型定義
  *
- * バリデーションチャネル (form:validation:{formId}) と
- * エディタチャネル (form:editor:{formId}) のイベント型を定義
+ * バリデーションチャネル (form:validation:{formId}) のイベント型を定義
  */
 
 import { z } from "zod";
@@ -25,22 +24,6 @@ export const ValidationSSEEventSchema = z.object({
 });
 
 export type ValidationSSEEvent = z.infer<typeof ValidationSSEEventSchema>;
-
-// --- エディタチャネル ---
-
-const DocumentChangedEventSchema = z.object({
-  type: z.literal("document_changed"),
-  formId: z.string(),
-  updatedBy: z.string(),
-  version: z.number(),
-  timestamp: z.string(),
-});
-
-export const EditorSSEEventSchema = z.discriminatedUnion("type", [
-  DocumentChangedEventSchema,
-]);
-
-export type EditorSSEEvent = z.infer<typeof EditorSSEEventSchema>;
 
 // --- SSE 接続制御（権限剥奪時の切断） ---
 
@@ -123,14 +106,9 @@ export function parseSseAccessRevokedEvent(
 // --- Redis チャネル名ヘルパー ---
 
 export const VALIDATION_CHANNEL_PREFIX = "form:validation:";
-export const EDITOR_CHANNEL_PREFIX = "form:editor:";
 
 const RedisChannelFormIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/);
 
 export function getValidationChannel(formId: string): string {
   return `${VALIDATION_CHANNEL_PREFIX}${RedisChannelFormIdSchema.parse(formId)}`;
-}
-
-export function getEditorChannel(formId: string): string {
-  return `${EDITOR_CHANNEL_PREFIX}${RedisChannelFormIdSchema.parse(formId)}`;
 }
