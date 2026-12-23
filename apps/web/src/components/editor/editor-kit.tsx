@@ -12,6 +12,7 @@ import { FloatingToolbarKit } from "./plugins/floating-toolbar-kit";
 import { MarkdownKit } from "./plugins/markdown-kit";
 import { SlashKit } from "./plugins/slash-kit";
 import { SuggestionKit } from "./plugins/suggestion-kit";
+import { UniqueNodeIdKit } from "./plugins/unique-node-id-kit";
 import { ViewerKit } from "./viewer-kit";
 
 export const EditorKit = [
@@ -22,6 +23,7 @@ export const EditorKit = [
   ...CursorOverlayKit,
   ...BlockMenuKit,
   ...DndKit,
+  ...UniqueNodeIdKit,
   ...EmojiKit,
   ...ExitBreakKit,
   TrailingBlockPlugin,

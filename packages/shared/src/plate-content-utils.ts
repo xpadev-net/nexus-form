@@ -626,14 +626,13 @@ function getQuotedBlock(
   return isRecord(child) && Array.isArray(child.children) ? child : undefined;
 }
 
-// The same duplicate must get the same ID in every copy of a document, or
-// merging would take one block for several different ones.
+// Duplicates in saved content must get the same ID in every copy of a document,
+// or merging would take one block for several different ones. The editor gives
+// new copies a random ID as soon as they are made.
 function numberDuplicateId(id: string, usedIds: Set<string>): string {
-  // Splitting a numbered block again must not make its ID ever longer.
-  const source = id.replace(/~\d+$/, "");
   let occurrence = 2;
-  while (usedIds.has(`${source}~${occurrence}`)) occurrence++;
-  return `${source}~${occurrence}`;
+  while (usedIds.has(`${id}~${occurrence}`)) occurrence++;
+  return `${id}~${occurrence}`;
 }
 
 /**

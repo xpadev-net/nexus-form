@@ -78,10 +78,16 @@ describe("ensureNodeIds", () => {
     expect(nodes[1]?.nodeId).toBe("n1~2");
   });
 
-  it("does not lengthen an ID each time a numbered block repeats", () => {
-    const nodes: Node[] = [p("n1~2", "a"), p("n1~2", "b")];
+  it("numbers repeats of different IDs apart", () => {
+    const nodes: Node[] = [
+      p("n1", "a"),
+      p("n1~2", "b"),
+      p("n1~2", "c"),
+      p("n1", "d"),
+    ];
     ensureNodeIds(nodes);
-    expect(nodes[1]?.nodeId).toBe("n1~3");
+    expect(new Set(nodes.map((node) => node.nodeId)).size).toBe(4);
+    expect(nodes[2]?.nodeId).toBe("n1~2~2");
   });
 
   it("keeps both blocks when merging copies that repeat an ID", () => {

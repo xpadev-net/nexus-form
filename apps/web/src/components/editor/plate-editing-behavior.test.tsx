@@ -8,6 +8,7 @@ import { BasicBlocksKit } from "./plugins/basic-blocks-kit";
 import { BasicMarksKit } from "./plugins/basic-marks-kit";
 import { CodeBlockKit } from "./plugins/code-block-kit";
 import { LinkKit } from "./plugins/link-kit";
+import { UniqueNodeIdKit } from "./plugins/unique-node-id-kit";
 import { syncNodeIds } from "./sync-node-ids";
 import { insertBlock, setBlockType, setBlockTypeAtPaths } from "./transforms";
 
@@ -18,7 +19,13 @@ const paragraph = (text: string): TElement => ({
 
 function createEditor(value: Value = [paragraph("")]) {
   const editor = createPlateEditor({
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...CodeBlockKit, ...LinkKit],
+    plugins: [
+      ...BasicBlocksKit,
+      ...BasicMarksKit,
+      ...CodeBlockKit,
+      ...LinkKit,
+      ...UniqueNodeIdKit,
+    ],
     value,
   });
   const end = editor.api.end([]);
@@ -309,6 +316,44 @@ describe("blockquotes", () => {
     });
     setBlockType(editor, KEYS.blockquote);
     expect(editor.api.string([])).toBe("ab");
+  });
+
+  it("gives a split block a random ID that survives saving", () => {
+    const editor = createEditor([{ ...paragraph("ab"), nodeId: "n1" }]);
+    editor.tf.select({ path: [0, 0], offset: 1 });
+    editor.tf.insertBreak();
+    const [first, second] = editor.children;
+    expect(first?.nodeId).toBe("n1");
+    expect(second?.nodeId).toEqual(expect.any(String));
+    expect(second?.nodeId).not.toMatch(/^n1/);
+  });
+
+  it("gives a duplicated quote and its block the same new ID", () => {
+    const editor = createEditor(savedQuote(paragraph("a")));
+    editor.tf.insertNodes(structuredClone(editor.children[0] as TElement), {
+      at: [1],
+    });
+    const [first, copy] = editor.children;
+    expect(first?.nodeId).toBe("n1");
+    expect(copy?.nodeId).not.toBe("n1");
+    expect(copy?.children[0]).toMatchObject({ nodeId: copy?.nodeId });
+  });
+
+  it("applies new IDs only to the matching blocks around nested questions", () => {
+    const question = (...children: TElement[]): TElement => ({
+      type: "form_short_text",
+      children,
+    });
+    const editor = createEditor([
+      question(question(paragraph("a"), paragraph("b")), paragraph("c")),
+    ]);
+    const saved = sanitizeFormPlateContentForSave(
+      structuredClone(editor.children),
+    ) as Value;
+    ensureNodeIds(saved);
+    expect(syncNodeIds(editor, saved)).toBe(true);
+    expect(editor.children[0]?.nodeId).toBe(saved[0]?.nodeId);
+    expect(JSON.stringify(editor.children).match(/nodeId/g)).toHaveLength(1);
   });
 
   it("takes over new merge IDs while a slash command is open", () => {
