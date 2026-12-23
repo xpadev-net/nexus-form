@@ -135,6 +135,17 @@ beforeEach(() => {
 });
 
 describe("API Route Integration Tests", () => {
+  it("registers the response events stream before the response ID route", () => {
+    const indexOfGet = (path: string) =>
+      app.routes.findIndex((r) => r.method === "GET" && r.path === path);
+    const events = indexOfGet("/api/forms/:id/responses/events");
+
+    expect(events).toBeGreaterThanOrEqual(0);
+    expect(events).toBeLessThan(
+      indexOfGet("/api/forms/:id/responses/:responseId"),
+    );
+  });
+
   describe("GET /api/health", () => {
     it("should return 200 with status ok", async () => {
       const res = await app.request("/api/health");
