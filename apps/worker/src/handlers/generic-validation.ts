@@ -24,9 +24,11 @@ import { workerShutdownSignal } from "../lib/shutdown-signal";
 import {
   ConcurrentDeleteError,
   FormResponseNotFoundError,
+  failUnfinishedValidation,
   getValidationContext,
   markValidationProcessing,
   ReferencedBlockMissingError,
+  ReferencedValueUnavailableError,
   StaleValidationJobError,
   ValidationCancelledError,
   writeValidationResult,
@@ -258,7 +260,54 @@ const metadataRecordSchema = z.record(z.string(), z.unknown());
 
 export type GenericValidationJob = GenericValidationJobData;
 
+/**
+ * これ以上実行されないジョブの結果行を終端状態にする。
+ * DB 障害などで書き込めない場合はログのみ残し、手動の再検証に委ねる。
+ */
+export const failUnfinishedValidationJob = async (
+  job: Pick<Job, "id" | "data">,
+): Promise<void> => {
+  const parsed = genericValidationJobDataSchema.safeParse(job.data);
+  if (!parsed.success) return;
+  const {
+    responseId,
+    ruleId,
+    referencedBlockId,
+    snapshotProviderName,
+    snapshotVersion,
+  } = parsed.data;
+  try {
+    await failUnfinishedValidation({
+      responseId,
+      ruleId,
+      referencedBlockId,
+      service: snapshotProviderName,
+      snapshotVersion,
+      jobId: job.id?.toString(),
+    });
+  } catch (error) {
+    console.error(
+      `[generic-validation] Failed to finalize validation result for job=${job.id}:`,
+      error,
+    );
+  }
+};
+
 export const handleGenericValidation = async (
+  job: Job<GenericValidationJob>,
+  token?: string,
+) => {
+  try {
+    return await runGenericValidation(job, token);
+  } catch (error) {
+    if (!(error instanceof DelayedError) && isFinalBullMqAttempt(job)) {
+      await failUnfinishedValidationJob(job);
+    }
+    throw error;
+  }
+};
+
+const runGenericValidation = async (
   job: Job<GenericValidationJob>,
   token?: string,
 ) => {
@@ -295,6 +344,25 @@ export const handleGenericValidation = async (
         jobId: job.id?.toString(),
       });
       return { ok: false, error: "Referenced block missing" };
+    }
+    if (error instanceof ReferencedValueUnavailableError) {
+      const isEmpty = error.code === "REFERENCED_VALUE_EMPTY";
+      // 未回答は検証失敗ではなく「検証対象なし」なので MISSING とする。
+      await writeValidationResultForJob({
+        responseId,
+        formId: error.formId,
+        ruleId,
+        referencedBlockId,
+        service: jobData.snapshotProviderName,
+        status: isEmpty ? "MISSING" : "FAILED",
+        success: isEmpty ? null : false,
+        errorCode: error.code,
+        errorMessage: isEmpty
+          ? "Referenced question was not answered"
+          : error.message,
+        jobId: job.id?.toString(),
+      });
+      return { ok: false, error: "Referenced value unavailable" };
     }
     if (
       job.id?.toString().startsWith(VALIDATION_REVALIDATION_JOB_PREFIX) &&

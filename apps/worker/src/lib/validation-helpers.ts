@@ -19,7 +19,11 @@ import {
 } from "@nexus-form/shared";
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { publishValidationEvent } from "./redis-publisher";
-import { extractReferencedValueFromJson } from "./response-data-extractor";
+import {
+  extractReferencedValueFromJson,
+  ReferencedValueError,
+  type ReferencedValueErrorCode,
+} from "./response-data-extractor";
 import { enqueueValidationRefreshSheetsSyncJob } from "./sheets-sync-queue";
 
 export class ConcurrentDeleteError extends Error {
@@ -74,6 +78,17 @@ export class ReferencedBlockMissingError extends Error {
       `Referenced block missing: rule=${ruleId} referencedBlockId=${referencedBlockId}`,
     );
     this.name = "ReferencedBlockMissingError";
+  }
+}
+
+export class ReferencedValueUnavailableError extends Error {
+  constructor(
+    public readonly formId: string,
+    public readonly code: ReferencedValueErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ReferencedValueUnavailableError";
   }
 }
 
@@ -176,13 +191,23 @@ export async function getValidationContext(
     );
   }
 
-  const referencedValue = extractReferencedValueFromJson(
-    response.responseDataJson,
-    referencedBlockId,
-    response.id,
-  );
-
-  return { response, referencedValue };
+  try {
+    const referencedValue = extractReferencedValueFromJson(
+      response.responseDataJson,
+      referencedBlockId,
+      response.id,
+    );
+    return { response, referencedValue };
+  } catch (error) {
+    if (error instanceof ReferencedValueError) {
+      throw new ReferencedValueUnavailableError(
+        response.formId,
+        error.code,
+        error.message,
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -205,6 +230,8 @@ export async function writeValidationResult(params: {
   errorMessage?: string;
   jobId?: string;
   snapshotVersion?: number;
+  /** Leave the row alone unless this job still owns it and it is unfinished. */
+  onlyIfUnfinished?: boolean;
 }): Promise<string> {
   const now = new Date();
   const status: "COMPLETED" | "FAILED" | "MISSING" =
@@ -217,6 +244,7 @@ export async function writeValidationResult(params: {
         status: externalServiceValidationResult.status,
         errorCode: externalServiceValidationResult.errorCode,
         jobId: externalServiceValidationResult.jobId,
+        enqueueMode: externalServiceValidationResult.enqueueMode,
       })
       .from(externalServiceValidationResult)
       .where(eq(externalServiceValidationResult.id, resultId))
@@ -234,6 +262,16 @@ export async function writeValidationResult(params: {
       existing.jobId !== params.jobId
     ) {
       return { skipped: true };
+    }
+    if (params.onlyIfUnfinished) {
+      const isUnfinished =
+        existing?.status === "PENDING" || existing?.status === "PROCESSING";
+      // The outbox job may run before the API has recorded its id on the row.
+      const isOwned =
+        existing?.jobId === params.jobId ||
+        existing?.enqueueMode === "LEGACY" ||
+        params.jobId === buildValidationOutboxJobId(resultId);
+      if (!isUnfinished || !isOwned) return { skipped: true };
     }
 
     await tx
@@ -346,6 +384,35 @@ export async function writeValidationResult(params: {
   }
 
   return resultId;
+}
+
+/**
+ * 再試行を使い切ったジョブの結果行が PENDING / PROCESSING のまま残らないよう FAILED にする。
+ * 他のジョブが所有する行・終端済みの行・削除済みの行は変更しない。
+ */
+export async function failUnfinishedValidation(params: {
+  responseId: string;
+  ruleId: string;
+  referencedBlockId: string;
+  service: string;
+  jobId?: string;
+  snapshotVersion?: number;
+}): Promise<void> {
+  const [response] = await db
+    .select({ formId: formResponse.formId })
+    .from(formResponse)
+    .where(eq(formResponse.id, params.responseId))
+    .limit(1);
+  if (!response) return;
+
+  await writeValidationResult({
+    ...params,
+    formId: response.formId,
+    success: false,
+    errorCode: "VALIDATION_JOB_FAILED",
+    errorMessage: "Validation job failed before producing a result",
+    onlyIfUnfinished: true,
+  });
 }
 
 /**

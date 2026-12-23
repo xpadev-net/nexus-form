@@ -13,7 +13,10 @@ import { UnrecoverableError } from "bullmq";
 import Redis from "ioredis";
 import { z } from "zod";
 import { handleFormSubmitNotifications } from "./handlers/form-submit-notifications";
-import { handleGenericValidation } from "./handlers/generic-validation";
+import {
+  failUnfinishedValidationJob,
+  handleGenericValidation,
+} from "./handlers/generic-validation";
 import {
   closeResponseLinkAnalysisResources,
   handleResponseLinkAnalysis,
@@ -332,6 +335,15 @@ async function main() {
         !isAuthRequiredError
       ) {
         captureError(contextualError);
+      }
+
+      // BullMQ fails a repeatedly stalled job without calling the handler.
+      if (
+        job &&
+        (isFinalFailureAttempt || isUnrecoverableError) &&
+        selectedQueues.validationQueues.includes(worker.name)
+      ) {
+        void failUnfinishedValidationJob(job);
       }
     });
     worker.on("error", (error) => {

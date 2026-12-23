@@ -130,6 +130,17 @@ vi.mock("../../lib/validation-helpers", () => {
     }
   }
 
+  class ReferencedValueUnavailableError extends Error {
+    constructor(
+      public readonly formId: string,
+      public readonly code: string,
+      message: string,
+    ) {
+      super(message);
+      this.name = "ReferencedValueUnavailableError";
+    }
+  }
+
   class FormResponseNotFoundError extends Error {
     constructor(public readonly responseId: string) {
       super(`Form response not found: ${responseId}`);
@@ -141,10 +152,12 @@ vi.mock("../../lib/validation-helpers", () => {
     getValidationContext: vi.fn(),
     markValidationProcessing: vi.fn(),
     writeValidationResult: vi.fn(),
+    failUnfinishedValidation: vi.fn(),
     ConcurrentDeleteError,
     StaleValidationJobError,
     ValidationCancelledError,
     ReferencedBlockMissingError,
+    ReferencedValueUnavailableError,
     FormResponseNotFoundError,
   };
 });
@@ -186,9 +199,11 @@ import {
 import {
   ConcurrentDeleteError,
   FormResponseNotFoundError,
+  failUnfinishedValidation,
   getValidationContext,
   markValidationProcessing,
   ReferencedBlockMissingError,
+  ReferencedValueUnavailableError,
   StaleValidationJobError,
   ValidationCancelledError,
   writeValidationResult,
@@ -197,6 +212,7 @@ import {
 const mockGetValidationContext = vi.mocked(getValidationContext);
 const mockMarkValidationProcessing = vi.mocked(markValidationProcessing);
 const mockWriteValidationResult = vi.mocked(writeValidationResult);
+const mockFailUnfinishedValidation = vi.mocked(failUnfinishedValidation);
 const mockProviderRegistryGet = vi.mocked(providerRegistry.get);
 const mockWithRedisLock = vi.mocked(withRedisLock);
 
@@ -303,6 +319,7 @@ beforeEach(() => {
   mockGetValidationContext.mockResolvedValue(baseContext);
   mockMarkValidationProcessing.mockResolvedValue(undefined);
   mockWriteValidationResult.mockResolvedValue("mock-result-id");
+  mockFailUnfinishedValidation.mockResolvedValue(undefined);
 });
 
 describe("handleGenericValidation", () => {
@@ -362,6 +379,143 @@ describe("handleGenericValidation", () => {
       }),
     );
     expect(mockMarkValidationProcessing).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      code: "REFERENCED_VALUE_EMPTY" as const,
+      status: "MISSING",
+      success: null,
+      errorMessage: "Referenced question was not answered",
+    },
+    {
+      code: "REFERENCED_VALUE_INVALID" as const,
+      status: "FAILED",
+      success: false,
+      errorMessage: "broken answer",
+    },
+  ])("回答から値を取り出せない場合($code)は再試行せず$statusで終端化する", async ({
+    code,
+    status,
+    success,
+    errorMessage,
+  }) => {
+    mockGetValidationContext.mockRejectedValue(
+      new ReferencedValueUnavailableError("form-1", code, "broken answer"),
+    );
+
+    const result = await handleGenericValidation(
+      makeJob({
+        responseId: "r-1",
+        ruleId: "rule-1",
+        referencedBlockId: "block-a",
+        snapshotVersion: 3,
+      }),
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Referenced value unavailable",
+    });
+    expect(mockWriteValidationResult).toHaveBeenCalledExactlyOnceWith({
+      responseId: "r-1",
+      formId: "form-1",
+      ruleId: "rule-1",
+      referencedBlockId: "block-a",
+      service: "test-provider",
+      snapshotVersion: 3,
+      status,
+      success,
+      errorCode: code,
+      errorMessage,
+      jobId: "job-1",
+    });
+  });
+
+  it("想定外の例外で試行を使い切った場合は未完了の結果行を終端化してから再スローする", async () => {
+    mockGetValidationContext.mockRejectedValue(new Error("DB unavailable"));
+
+    await expect(
+      handleGenericValidation(
+        makeJob({
+          responseId: "r-1",
+          ruleId: "rule-1",
+          referencedBlockId: "block-a",
+          snapshotVersion: 3,
+          attemptsMade: 2,
+        }),
+      ),
+    ).rejects.toThrow("DB unavailable");
+
+    expect(mockFailUnfinishedValidation).toHaveBeenCalledExactlyOnceWith({
+      responseId: "r-1",
+      ruleId: "rule-1",
+      referencedBlockId: "block-a",
+      service: "test-provider",
+      snapshotVersion: 3,
+      jobId: "job-1",
+    });
+  });
+
+  it("試行が残っている例外では結果行を終端化しない", async () => {
+    mockGetValidationContext.mockRejectedValue(new Error("DB unavailable"));
+
+    await expect(
+      handleGenericValidation(
+        makeJob({
+          responseId: "r-1",
+          ruleId: "rule-1",
+          referencedBlockId: "block-a",
+          attemptsMade: 1,
+        }),
+      ),
+    ).rejects.toThrow("DB unavailable");
+
+    expect(mockFailUnfinishedValidation).not.toHaveBeenCalled();
+  });
+
+  it("最終試行でも遅延再実行(DelayedError)では結果行を終端化しない", async () => {
+    mockProviderRegistryGet.mockReturnValue(
+      makeProvider(
+        makeRule({
+          validate: vi.fn().mockResolvedValue({
+            isValid: false,
+            retryable: true,
+            retryAfter: 5,
+          }),
+        }),
+      ),
+    );
+
+    await expect(
+      handleGenericValidation(
+        makeJob({
+          responseId: "r-1",
+          ruleId: "rule-1",
+          referencedBlockId: "block-a",
+          attemptsMade: 2,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(DelayedError);
+
+    expect(mockFailUnfinishedValidation).not.toHaveBeenCalled();
+  });
+
+  it("終端化に失敗しても元の例外を再スローする", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mockGetValidationContext.mockRejectedValue(new Error("original"));
+    mockFailUnfinishedValidation.mockRejectedValue(new Error("DB unavailable"));
+
+    await expect(
+      handleGenericValidation(
+        makeJob({
+          responseId: "r-1",
+          ruleId: "rule-1",
+          referencedBlockId: "block-a",
+          attemptsMade: 2,
+        }),
+      ),
+    ).rejects.toThrow("original");
   });
 
   it("markValidationProcessingがConcurrentDeleteErrorをスローした場合は結果を書かずに終端化する", async () => {

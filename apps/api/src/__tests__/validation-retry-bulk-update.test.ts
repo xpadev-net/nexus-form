@@ -66,6 +66,7 @@ const mocks = vi.hoisted(() => {
       }),
   );
   const queueAdd = vi.fn();
+  const releaseAbandonedPendingValidations = vi.fn();
   const inArray = vi.fn();
   const isNull = vi.fn();
   const notInArray = vi.fn();
@@ -102,6 +103,7 @@ const mocks = vi.hoisted(() => {
     onDuplicateKeyUpdate,
     parseValidationRuleSnapshot,
     queueAdd,
+    releaseAbandonedPendingValidations,
     responseWhere,
     ruleOrderBy,
     ruleWhere,
@@ -174,6 +176,10 @@ vi.mock("../lib/dual-auth", () => ({
   ),
 }));
 
+vi.mock("../lib/forms/abandoned-validation", () => ({
+  releaseAbandonedPendingValidations: mocks.releaseAbandonedPendingValidations,
+}));
+
 vi.mock("../lib/forms/snapshot-repository", () => ({
   getLatestSnapshotByVersion: vi.fn(),
   getSnapshotByVersion: mocks.getSnapshotByVersion,
@@ -237,6 +243,7 @@ function retryTarget(id: string) {
     referencedBlockId: `block-${id}`,
     service: "discord",
     status: "FAILED" as const,
+    errorCode: null,
     formId: "form-1",
     snapshotVersion: 3,
     liveRuleType: "member",
@@ -408,6 +415,33 @@ describe("R6-M9: validation retry bulk updates", () => {
     }
   });
 
+  it("retries a blank-answer MISSING but not a deleted-question one", async () => {
+    const { enqueueValidationRetries } = await import(
+      "../routes/forms-responses"
+    );
+
+    const result = await enqueueValidationRetries([
+      {
+        ...retryTarget("result-1"),
+        status: "MISSING",
+        errorCode: "REFERENCED_VALUE_EMPTY",
+      },
+      {
+        ...retryTarget("result-2"),
+        status: "MISSING",
+        errorCode: "REFERENCED_BLOCK_MISSING",
+      },
+    ]);
+
+    expect(result).toMatchObject({ enqueuedCount: 1, skippedCount: 1 });
+    expect(mocks.queueAdd).toHaveBeenCalledTimes(1);
+    expect(mocks.queueAdd).toHaveBeenCalledWith(
+      "validate-discord",
+      expect.objectContaining({ responseId: "response-result-1" }),
+      expect.anything(),
+    );
+  });
+
   it("does not enqueue when another retry already claimed the result", async () => {
     mocks.where.mockResolvedValueOnce([{ affectedRows: 0 }]);
     const { enqueueValidationRetries } = await import(
@@ -514,6 +548,14 @@ describe("REVAL-1: historical response revalidation enqueue", () => {
         }),
       ],
     });
+    expect(
+      mocks.releaseAbandonedPendingValidations,
+    ).toHaveBeenCalledExactlyOnceWith("form-1", {
+      responseIds: ["response-1"],
+    });
+    expect(
+      mocks.releaseAbandonedPendingValidations.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.transaction.mock.invocationCallOrder[0] ?? 0);
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.txInsert).toHaveBeenCalledTimes(1);
     expect(mocks.queueAdd).toHaveBeenCalledWith(
