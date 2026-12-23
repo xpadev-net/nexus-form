@@ -149,6 +149,7 @@ export class S3BaseService {
   async generatePresignedPutUrl(
     key: string,
     contentType: string,
+    contentLength: number,
     expiresIn: number = 900, // 15分
     bucket: string = this.tmpBucket,
   ): Promise<string> {
@@ -158,6 +159,7 @@ export class S3BaseService {
       key,
       expiresIn,
       contentType,
+      contentLength,
     );
     return url;
   }

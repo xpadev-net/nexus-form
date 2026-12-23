@@ -380,7 +380,8 @@ export const formsPermissionsRouter = createHonoApp()
   )
   .get(
     "/:id/invitations",
-    withDualFormAuth("EDITOR"),
+    // レスポンスに参加用の token が含まれるため、読み取り専用トークンには許可しない
+    withDualFormAuth("EDITOR", ["write"]),
     rejectSyntheticManagementAuth,
     zValidator("query", invitationsQuerySchema),
     async (c) => {
@@ -427,7 +428,8 @@ export const formsPermissionsRouter = createHonoApp()
   )
   .get(
     "/:id/invitations/:invitationId",
-    withDualFormAuth("EDITOR"),
+    // レスポンスに参加用の token が含まれるため、読み取り専用トークンには許可しない
+    withDualFormAuth("EDITOR", ["write"]),
     rejectSyntheticManagementAuth,
     async (c) => {
       const formId = c.req.param("id");
@@ -521,7 +523,8 @@ export const formsPermissionsRouter = createHonoApp()
   )
   .get(
     "/:id/share-links",
-    withDualFormAuth("EDITOR"),
+    // レスポンスに参加用の token が含まれるため、読み取り専用トークンには許可しない
+    withDualFormAuth("EDITOR", ["write"]),
     rejectSyntheticManagementAuth,
     zValidator("query", shareLinksQuerySchema),
     async (c) => {
@@ -574,7 +577,8 @@ export const formsPermissionsRouter = createHonoApp()
   )
   .get(
     "/:id/share-links/:linkId",
-    withDualFormAuth("EDITOR"),
+    // レスポンスに参加用の token が含まれるため、読み取り専用トークンには許可しない
+    withDualFormAuth("EDITOR", ["write"]),
     rejectSyntheticManagementAuth,
     async (c) => {
       const formId = c.req.param("id");
