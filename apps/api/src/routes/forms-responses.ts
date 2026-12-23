@@ -38,6 +38,7 @@ import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { paginationQuerySchema } from "../lib/constants/pagination";
 import { withDualFormAuth } from "../lib/dual-auth";
+import { releaseAbandonedPendingValidations } from "../lib/forms/abandoned-validation";
 import { parseStoredStructure } from "../lib/forms/parse-stored-structure";
 import { buildQuestionsFromPlateContent } from "../lib/forms/plate-question-builder";
 import {
@@ -2001,6 +2002,9 @@ export async function enqueueValidationRevalidations(params: {
     }
   }
 
+  await releaseAbandonedPendingValidations(params.formId, {
+    responseIds: [...new Set(workTargets.map((target) => target.responseId))],
+  });
   const workResults = await mapWithConcurrency(
     workTargets,
     VALIDATION_REVALIDATION_ENQUEUE_CONCURRENCY,
@@ -3342,6 +3346,10 @@ export const formsResponsesRouter = createHonoApp()
       const formId = c.req.param("id");
       const { validationResultIds } = c.req.valid("json");
 
+      await releaseAbandonedPendingValidations(formId, {
+        resultIds: validationResultIds,
+      });
+
       const targets = await db
         .select({
           id: externalServiceValidationResult.id,
@@ -3464,6 +3472,10 @@ export const formsResponsesRouter = createHonoApp()
     async (c) => {
       const formId = c.req.param("id");
       const responseId = c.req.param("responseId");
+
+      await releaseAbandonedPendingValidations(formId, {
+        responseIds: [responseId],
+      });
 
       const rows = await db
         .select({

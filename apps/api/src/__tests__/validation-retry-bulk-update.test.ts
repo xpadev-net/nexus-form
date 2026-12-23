@@ -66,6 +66,7 @@ const mocks = vi.hoisted(() => {
       }),
   );
   const queueAdd = vi.fn();
+  const releaseAbandonedPendingValidations = vi.fn();
   const inArray = vi.fn();
   const isNull = vi.fn();
   const notInArray = vi.fn();
@@ -102,6 +103,7 @@ const mocks = vi.hoisted(() => {
     onDuplicateKeyUpdate,
     parseValidationRuleSnapshot,
     queueAdd,
+    releaseAbandonedPendingValidations,
     responseWhere,
     ruleOrderBy,
     ruleWhere,
@@ -172,6 +174,10 @@ vi.mock("../lib/dual-auth", () => ({
   withDualFormAuth: vi.fn(
     () => async (_c: unknown, next: () => Promise<void>) => next(),
   ),
+}));
+
+vi.mock("../lib/forms/abandoned-validation", () => ({
+  releaseAbandonedPendingValidations: mocks.releaseAbandonedPendingValidations,
 }));
 
 vi.mock("../lib/forms/snapshot-repository", () => ({
@@ -514,6 +520,14 @@ describe("REVAL-1: historical response revalidation enqueue", () => {
         }),
       ],
     });
+    expect(
+      mocks.releaseAbandonedPendingValidations,
+    ).toHaveBeenCalledExactlyOnceWith("form-1", {
+      responseIds: ["response-1"],
+    });
+    expect(
+      mocks.releaseAbandonedPendingValidations.mock.invocationCallOrder[0],
+    ).toBeLessThan(mocks.transaction.mock.invocationCallOrder[0] ?? 0);
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.txInsert).toHaveBeenCalledTimes(1);
     expect(mocks.queueAdd).toHaveBeenCalledWith(

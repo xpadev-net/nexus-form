@@ -9,6 +9,24 @@ import {
 } from "@nexus-form/shared";
 import { z } from "zod";
 
+export type ReferencedValueErrorCode =
+  | "REFERENCED_VALUE_EMPTY"
+  | "REFERENCED_VALUE_INVALID";
+
+/**
+ * 保存済みの回答から検証対象の値を取り出せないことを示す。
+ * 同じ回答に対しては再試行しても必ず同じ結果になる。
+ */
+export class ReferencedValueError extends Error {
+  constructor(
+    public readonly code: ReferencedValueErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ReferencedValueError";
+  }
+}
+
 /**
  * レスポンスデータからブロックの値を抽出する。
  * responseData は ResponseDataItem[] 形式を期待する。
@@ -27,7 +45,10 @@ export function extractReferencedValue(
       r.question_id === referencedBlockId,
   );
   if (!item) {
-    throw new Error(`Referenced block value not found: ${referencedBlockId}`);
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_EMPTY",
+      `Referenced block value not found: ${referencedBlockId}`,
+    );
   }
   // 防御的ガード: 呼び出し元が JSON.parse 結果を as キャストしているため、
   // TypeScript の型だけではランタイムのプリミティブ制約を保証できない。
@@ -40,14 +61,16 @@ export function extractReferencedValue(
           typeof v !== "boolean",
       )
     ) {
-      throw new Error(
+      throw new ReferencedValueError(
+        "REFERENCED_VALUE_INVALID",
         `Referenced block values contain non-primitive items: ${referencedBlockId}`,
       );
     }
     const stringValues = item.values.map(String);
     // カンマを含む値があると join 結果が曖昧になるため拒否する
     if (stringValues.some((v) => v.includes(","))) {
-      throw new Error(
+      throw new ReferencedValueError(
+        "REFERENCED_VALUE_INVALID",
         `Referenced block values contain comma characters that would produce ambiguous joined output: ${referencedBlockId}`,
       );
     }
@@ -61,14 +84,18 @@ export function extractReferencedValue(
     item.values.some((v) => String(v) === "other") &&
     item.other_values?.some((v) => v.includes(","))
   ) {
-    throw new Error(
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_INVALID",
       `Referenced block other_values contain comma characters that would produce ambiguous joined output: ${referencedBlockId}`,
     );
   }
 
   const value = extractValueFromItem(item);
   if (value === "") {
-    throw new Error(`Referenced block value is empty: ${referencedBlockId}`);
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_EMPTY",
+      `Referenced block value is empty: ${referencedBlockId}`,
+    );
   }
   return value;
 }
@@ -133,20 +160,23 @@ export function extractReferencedValueFromJson(
   try {
     rawData = JSON.parse(responseDataJson);
   } catch (e) {
-    throw new Error(
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_INVALID",
       `responseDataJson is not valid JSON for response ${responseId}: ${String(e)}`,
     );
   }
 
   if (!Array.isArray(rawData)) {
-    throw new Error(
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_INVALID",
       `Invalid responseDataJson format for response ${responseId}`,
     );
   }
 
   const parseResult = z.array(responsePayloadItemSchema).safeParse(rawData);
   if (!parseResult.success) {
-    throw new Error(
+    throw new ReferencedValueError(
+      "REFERENCED_VALUE_INVALID",
       `responseDataJson array items failed schema validation for response ${responseId}: ${parseResult.error.message}`,
     );
   }

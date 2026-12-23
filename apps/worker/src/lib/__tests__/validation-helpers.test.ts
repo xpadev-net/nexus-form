@@ -13,9 +13,11 @@ import { extractReferencedValueFromJson } from "../response-data-extractor";
 import {
   ConcurrentDeleteError,
   FormResponseNotFoundError,
+  failUnfinishedValidation,
   getValidationContext,
   markValidationProcessing,
   ReferencedBlockMissingError,
+  ReferencedValueUnavailableError,
   StaleValidationJobError,
   ValidationCancelledError,
   writeValidationResult,
@@ -434,6 +436,55 @@ describe("getValidationContext", () => {
     ).rejects.toBeInstanceOf(ReferencedBlockMissingError);
   });
 
+  it.each([
+    { name: "skipped", answers: [], code: "REFERENCED_VALUE_EMPTY" },
+    {
+      name: "blank",
+      answers: [
+        { question_id: "question-1", question_type: "short_text", value: "" },
+      ],
+      code: "REFERENCED_VALUE_EMPTY",
+    },
+    {
+      name: "ambiguous",
+      answers: [
+        {
+          question_id: "question-1",
+          question_type: "checkbox",
+          values: ["a,b"],
+        },
+      ],
+      code: "REFERENCED_VALUE_INVALID",
+    },
+  ])("reports a $name answer as a deterministic error", async ({
+    answers,
+    code,
+  }) => {
+    selectLimit.mockResolvedValueOnce([
+      {
+        id: "response-1",
+        formId: "form-1",
+        responseDataJson: JSON.stringify(answers),
+        snapshotPlateContent: JSON.stringify([
+          {
+            type: "form_short_text",
+            blockId: "question-1",
+            children: [{ text: "Question 1" }],
+          },
+        ]),
+      },
+    ]);
+
+    const error = await getValidationContext(
+      "response-1",
+      "rule-1",
+      "question-1",
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ReferencedValueUnavailableError);
+    expect(error).toMatchObject({ formId: "form-1", code });
+  });
+
   it("throws when the response row is missing", async () => {
     selectLimit.mockResolvedValueOnce([]);
 
@@ -643,6 +694,77 @@ describe("writeValidationResult", () => {
 
     expect(insertValues).not.toHaveBeenCalled();
     expect(publishValidationEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe("failUnfinishedValidation", () => {
+  const params = {
+    responseId: "response-1",
+    ruleId: "rule-1",
+    referencedBlockId: "question-1",
+    service: "discord",
+  };
+  const outboxJobId = buildValidationOutboxJobId(getValidationResultId(params));
+
+  it.each([
+    { status: "PENDING", jobId: "job-1", enqueueMode: "STABLE" },
+    { status: "PROCESSING", jobId: "job-1", enqueueMode: "STABLE" },
+    { status: "PENDING", jobId: null, enqueueMode: "LEGACY" },
+  ])("marks the job's own unfinished row FAILED: %o", async (row) => {
+    selectLimit.mockResolvedValueOnce([{ formId: "form-1" }]);
+    selectForUpdate.mockResolvedValueOnce([{ errorCode: null, ...row }]);
+
+    await failUnfinishedValidation({ ...params, jobId: "job-1" });
+
+    expect(onDuplicateKeyUpdate).toHaveBeenCalledWith({
+      set: expect.objectContaining({
+        status: "FAILED",
+        success: false,
+        errorCode: "VALIDATION_JOB_FAILED",
+      }),
+    });
+    expect(publishValidationEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ formId: "form-1", status: "FAILED" }),
+    );
+  });
+
+  it("owns a STABLE row whose job id was never recorded only as its outbox job", async () => {
+    const row = {
+      status: "PENDING",
+      errorCode: null,
+      jobId: null,
+      enqueueMode: "STABLE",
+    };
+    selectLimit.mockResolvedValue([{ formId: "form-1" }]);
+    selectForUpdate.mockResolvedValueOnce([row]);
+    await failUnfinishedValidation({ ...params, jobId: "job-1" });
+    expect(insertValues).not.toHaveBeenCalled();
+
+    selectForUpdate.mockResolvedValueOnce([row]);
+    await failUnfinishedValidation({ ...params, jobId: outboxJobId });
+    expect(insertValues).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ status: "COMPLETED", errorCode: null, jobId: "job-1" }],
+    [{ status: "MISSING", errorCode: null, jobId: "job-1" }],
+    [{ status: "FAILED", errorCode: "CANCELLED_BY_USER", jobId: "job-1" }],
+    [{ status: "PENDING", errorCode: null, jobId: "newer-job" }],
+    [],
+  ])("leaves finished, foreign and deleted rows untouched: %o", async (...rows) => {
+    selectLimit.mockResolvedValueOnce([{ formId: "form-1" }]);
+    selectForUpdate.mockResolvedValueOnce(rows);
+
+    await failUnfinishedValidation({ ...params, jobId: "job-1" });
+
+    expect(insertValues).not.toHaveBeenCalled();
+    expect(publishValidationEvent).not.toHaveBeenCalled();
+  });
+
+  it("does nothing when the response was deleted", async () => {
+    await failUnfinishedValidation({ ...params, jobId: "job-1" });
+
+    expect(db.transaction).not.toHaveBeenCalled();
   });
 });
 
