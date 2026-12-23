@@ -8,8 +8,7 @@ const mocks = vi.hoisted(() => ({
     transaction: vi.fn(),
   },
   formUpdateWhere: vi.fn(),
-  integrationUpdateSet: vi.fn(),
-  integrationUpdateWhere: vi.fn(),
+  integrationDeleteWhere: vi.fn(),
   insertPermissionValues: vi.fn(),
   txUpdate: vi.fn(),
 }));
@@ -114,22 +113,12 @@ describe("POST /:id/transfer-ownership integration ownership", () => {
         limit: vi.fn().mockResolvedValue([{ creatorId: "old-owner-user-id" }]),
       })),
       update: mocks.txUpdate.mockImplementation(() => ({
-        set: vi.fn((values: unknown) => {
-          if (
-            typeof values === "object" &&
-            values !== null &&
-            "ownerUserId" in values
-          ) {
-            mocks.integrationUpdateSet(values);
-            return {
-              where: mocks.integrationUpdateWhere.mockResolvedValue(undefined),
-            };
-          }
-
-          return {
-            where: mocks.formUpdateWhere.mockResolvedValue(values),
-          };
-        }),
+        set: vi.fn((values: unknown) => ({
+          where: mocks.formUpdateWhere.mockResolvedValue(values),
+        })),
+      })),
+      delete: vi.fn(() => ({
+        where: mocks.integrationDeleteWhere.mockResolvedValue(undefined),
       })),
       insert: vi.fn(() => ({
         values: mocks.insertPermissionValues.mockReturnValue({
@@ -144,7 +133,7 @@ describe("POST /:id/transfer-ownership integration ownership", () => {
     );
   });
 
-  it("moves existing Google Sheets integration ownership to the new owner in the transfer transaction", async () => {
+  it("removes the previous owner's Google Sheets integration in the transfer transaction", async () => {
     const { formsDetailRouter } = await import("../routes/forms-detail");
 
     const response = await formsDetailRouter.request(
@@ -161,9 +150,10 @@ describe("POST /:id/transfer-ownership integration ownership", () => {
       ok: true,
       ownerUserId: "new-owner-user-id",
     });
-    expect(mocks.integrationUpdateSet).toHaveBeenCalledWith({
-      ownerUserId: "new-owner-user-id",
-      userId: "new-owner-user-id",
+    expect(mocks.integrationDeleteWhere).toHaveBeenCalledWith({
+      op: "eq",
+      left: "formIntegration.formId",
+      right: "form-1",
     });
   });
 
