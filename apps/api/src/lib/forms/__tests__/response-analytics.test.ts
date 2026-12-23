@@ -945,3 +945,90 @@ describe("aggregateAllBlocksInBatches", () => {
     });
   });
 });
+
+describe("linear scale with a broken step", () => {
+  it("merges batches by value for answers beyond the limit", async () => {
+    const rows = [250, 251].map((value, index) => ({
+      id: `response-${index}`,
+      submittedAt: new Date(Date.UTC(2026, 0, index + 1)),
+      responseDataJson: JSON.stringify([
+        {
+          question_id: "scale-block",
+          question_type: "linear_scale",
+          value,
+        },
+      ]),
+    }));
+
+    const [result] = await aggregateAllBlocksInBatches(
+      "form-1",
+      [
+        {
+          blockId: "scale-block",
+          type: "linear_scale",
+          content: { title: "Scale", validation: { min: 1, max: 300 } },
+        },
+      ],
+      loadByCursor(rows),
+      { batchSize: 1 },
+    );
+
+    expect(result?.analytics_data).toMatchObject({
+      total_responses: 2,
+      options: expect.arrayContaining([
+        expect.objectContaining({ label: "250", count: 1 }),
+        expect.objectContaining({ label: "251", count: 1 }),
+      ]),
+    });
+  });
+
+  it("counts answers beyond the enumeration limit", () => {
+    const [result] = aggregateAllBlocks(
+      "form-1",
+      [
+        {
+          blockId: "scale-block",
+          type: "linear_scale",
+          content: { title: "Scale", validation: { min: 1, max: 300 } },
+        },
+      ],
+      [
+        {
+          id: "response-1",
+          submittedAt: new Date("2026-01-01T00:00:00.000Z"),
+          responseDataJson: JSON.stringify([
+            {
+              question_id: "scale-block",
+              question_type: "linear_scale",
+              value: 250,
+            },
+          ]),
+        },
+      ],
+    );
+
+    expect(result?.analytics_data).toMatchObject({
+      options: expect.arrayContaining([
+        expect.objectContaining({ label: "250", count: 1 }),
+      ]),
+    });
+  });
+
+  it.each([0, -1, Number.NaN, "abc"])("treats step %j as 1", (step) => {
+    const [result] = aggregateAllBlocks(
+      "form-1",
+      [
+        {
+          blockId: "scale-block",
+          type: "linear_scale",
+          content: { title: "Scale", validation: { min: 1, max: 3, step } },
+        },
+      ],
+      [],
+    );
+
+    expect(result?.analytics_data).toMatchObject({
+      options: [{ label: "1" }, { label: "2" }, { label: "3" }],
+    });
+  });
+});

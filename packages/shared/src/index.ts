@@ -84,6 +84,7 @@ export {
   ANSWERABLE_BLOCK_TYPES,
   BLOCK_TYPES,
   BlockType,
+  buildScaleValues,
   FORM_ANSWERABLE_QUESTION_TYPES,
   FORM_QUESTION_TYPES,
   fromPlateQuestionType,

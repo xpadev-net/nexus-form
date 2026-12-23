@@ -677,3 +677,19 @@ describe("question validators", () => {
     expect(errorCodesFor(question, answer)).toEqual(expectedCodes);
   });
 });
+
+describe("linear scale saved with a zero step", () => {
+  it("still accepts an answer", () => {
+    const question: ExtractedQuestion = {
+      blockId: "scale-1",
+      type: "linear_scale",
+      title: "Scale",
+      validation: { min: 1, max: 5, step: 0 },
+    };
+
+    expect(validateExtractedQuestionAnswer(question, { value: 3 })).toEqual({
+      is_valid: true,
+      errors: [],
+    });
+  });
+});

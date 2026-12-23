@@ -3,6 +3,7 @@
  * ブロック種別ごとの回答データを集計する
  */
 
+import { buildScaleValues } from "@nexus-form/shared/forms/form-block";
 import { z } from "zod";
 import { logWarn } from "../logger";
 
@@ -463,6 +464,18 @@ function aggregateChoice(
 
 // ===== スケールブロック (linear_scale, rating) =====
 
+function isScaleValue(
+  value: number,
+  min: number,
+  max: number,
+  step: number,
+): boolean {
+  const safeStep = step > 0 ? step : 1;
+  return (
+    value >= min && value <= max && Number.isInteger((value - min) / safeStep)
+  );
+}
+
 function aggregateScale(
   block: BlockInfo,
   responses: ParsedResponse[],
@@ -476,7 +489,7 @@ function aggregateScale(
   const step = Number(validation.step ?? 1);
 
   const valueCounts = new Map<number, number>();
-  for (let v = min; v <= max; v += step) {
+  for (const v of buildScaleValues(min, max, step)) {
     valueCounts.set(v, 0);
   }
 
@@ -488,14 +501,15 @@ function aggregateScale(
       if (item.value === undefined || item.value === null) continue;
       totalResponses++;
       const numVal = Number(item.value);
-      if (!Number.isNaN(numVal) && valueCounts.has(numVal)) {
+      // 列挙の上限を超える目盛りの回答も数える。
+      if (valueCounts.has(numVal) || isScaleValue(numVal, min, max, step)) {
         valueCounts.set(numVal, (valueCounts.get(numVal) ?? 0) + 1);
       }
     }
   }
 
   const options: ChoiceOptionAnalytics[] = [];
-  for (const [val, cnt] of valueCounts) {
+  for (const [val, cnt] of [...valueCounts].sort(([a], [b]) => a - b)) {
     options.push({
       label: String(val),
       count: cnt,
@@ -944,6 +958,28 @@ function mergeChoiceAnalytics(
   }
 }
 
+/**
+ * 目盛りの選択肢はバッチごとに増えるため、位置ではなく値(ラベル)で合算する。
+ * 通常の選択肢はラベルが重複し得るので mergeChoiceAnalytics を使う。
+ */
+function mergeScaleAnalytics(
+  target: ChoiceAnalytics,
+  incoming: ChoiceAnalytics,
+): void {
+  target.total_responses += incoming.total_responses;
+
+  const byLabel = new Map(target.options.map((o) => [o.label, o]));
+  for (const incomingOption of incoming.options) {
+    const existing = byLabel.get(incomingOption.label);
+    if (existing) {
+      existing.count += incomingOption.count;
+    } else {
+      target.options.push({ ...incomingOption });
+    }
+  }
+  target.options.sort((a, b) => Number(a.label) - Number(b.label));
+}
+
 function mergeGridAnalytics(
   target: GridAnalytics,
   incoming: GridAnalytics,
@@ -1107,7 +1143,14 @@ function mergeBlockAnalyticsResult(
   const incomingData = incoming.analytics_data;
 
   if (isChoiceAnalytics(targetData) && isChoiceAnalytics(incomingData)) {
-    mergeChoiceAnalytics(targetData, incomingData);
+    if (
+      target.block_type === "linear_scale" ||
+      target.block_type === "rating"
+    ) {
+      mergeScaleAnalytics(targetData, incomingData);
+    } else {
+      mergeChoiceAnalytics(targetData, incomingData);
+    }
     return;
   }
 

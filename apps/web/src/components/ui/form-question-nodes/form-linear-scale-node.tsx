@@ -1,3 +1,4 @@
+import { buildScaleValues } from "@nexus-form/shared/forms/form-block";
 import { cn, withRef } from "@udecode/cn";
 import type { TElement } from "platejs";
 import { PlateElement, useElement, useReadOnly } from "platejs/react";
@@ -58,10 +59,7 @@ export function LinearScaleInput({ element }: { element: TElement }) {
   const currentValue = answer?.value as number | undefined;
   const questionName = getQuestionAccessibleName(element);
 
-  const steps: number[] = [];
-  for (let i = min; i <= max; i += step) {
-    steps.push(i);
-  }
+  const steps = buildScaleValues(min, max, step);
 
   return (
     <div

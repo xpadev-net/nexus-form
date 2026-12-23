@@ -354,12 +354,35 @@ export const LinearScaleValidationConfig = BaseValidationConfig.extend({
   max: z.number(),
   minLabel: z.string().optional(),
   maxLabel: z.string().optional(),
-  step: z.number().min(1).default(1),
+  // 保存済みの 0 などは表示・集計と同じく 1 とみなし、回答の送信を止めない。
+  step: z.number().min(1).default(1).catch(1),
 });
 
 export type LinearScaleValidationConfig = z.infer<
   typeof LinearScaleValidationConfig
 >;
+
+/** 1 つの目盛りで扱う値の上限 */
+export const MAX_SCALE_VALUES = 200;
+
+/**
+ * 目盛りの値を min から max まで列挙する。
+ * 保存済みの設定は検証されていないことがあるため、正でない step は 1 とみなし、
+ * 件数は MAX_SCALE_VALUES で打ち切る。
+ */
+export function buildScaleValues(
+  min: number,
+  max: number,
+  step: number,
+): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return [];
+  const safeStep = Number.isFinite(step) && step > 0 ? step : 1;
+  const count = Math.min(
+    Math.floor((max - min) / safeStep) + 1,
+    MAX_SCALE_VALUES,
+  );
+  return Array.from({ length: count }, (_, index) => min + index * safeStep);
+}
 
 // 評価のバリデーション設定
 export const RatingValidationConfig = BaseValidationConfig.extend({
