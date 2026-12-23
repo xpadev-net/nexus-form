@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
   db,
   formIntegration,
@@ -1854,10 +1855,11 @@ async function getUniquenessScoresForResponses(
     fingerprintDetails: fingerprintsByResponseId.get(row.id) ?? [],
   }));
 
-  const allScores = calculateUniquenessScoreMap(fingerprintSets);
+  const allScores = await calculateUniquenessScoreMap(fingerprintSets);
+  const setsById = new Map(fingerprintSets.map((set) => [set.id, set]));
   return new Map(
     targetResponseIds.map((responseId) => {
-      const target = fingerprintSets.find((set) => set.id === responseId) ?? {
+      const target = setsById.get(responseId) ?? {
         id: responseId,
         fingerprintDetails: [],
       };
@@ -1926,108 +1928,103 @@ function uuidV5(name: string, namespace: string): string {
   ].join("-");
 }
 
+type ComparableFingerprint = Map<
+  string,
+  { detail: FingerprintSet["fingerprintDetails"][number]; weight: number }
+>;
+
+function toComparableFingerprint(
+  response: FingerprintSet,
+): ComparableFingerprint {
+  return new Map(
+    response.fingerprintDetails.map((detail) => [
+      buildFingerprintComponentKey(
+        detail.fingerprintType,
+        detail.componentName,
+      ),
+      {
+        detail,
+        weight: detail.componentName
+          ? (COMPONENT_WEIGHTS[detail.componentName] ??
+            DEFAULT_COMPONENT_WEIGHT)
+          : 0,
+      },
+    ]),
+  );
+}
+
 function calculateSimilarity(
-  response1: FingerprintSet,
-  response2: FingerprintSet,
+  first: ComparableFingerprint,
+  second: ComparableFingerprint,
 ): number {
-  if (
-    response1.fingerprintDetails.length === 0 ||
-    response2.fingerprintDetails.length === 0
-  ) {
-    return 0;
-  }
-
-  const fingerprintsByComponentKey1 = new Map(
-    response1.fingerprintDetails.map((detail) => [
-      buildFingerprintComponentKey(
-        detail.fingerprintType,
-        detail.componentName,
-      ),
-      detail,
-    ]),
-  );
-  const fingerprintsByComponentKey2 = new Map(
-    response2.fingerprintDetails.map((detail) => [
-      buildFingerprintComponentKey(
-        detail.fingerprintType,
-        detail.componentName,
-      ),
-      detail,
-    ]),
-  );
-
-  const allComponents = new Set<string>([
-    ...fingerprintsByComponentKey1.keys(),
-    ...fingerprintsByComponentKey2.keys(),
-  ]);
+  if (first.size === 0 || second.size === 0) return 0;
 
   let totalWeight = 0;
   let matchedWeight = 0;
-  for (const componentKey of allComponents) {
-    const detail1 = fingerprintsByComponentKey1.get(componentKey);
-    const detail2 = fingerprintsByComponentKey2.get(componentKey);
-    const componentName = detail1?.componentName ?? detail2?.componentName;
-    if (!componentName) {
-      continue;
-    }
-
-    const weight = COMPONENT_WEIGHTS[componentName] ?? DEFAULT_COMPONENT_WEIGHT;
+  for (const [key, { detail, weight }] of first) {
     totalWeight += weight;
-
     if (
-      detail1 &&
-      detail2 &&
-      detail1.componentValueHash === detail2.componentValueHash &&
-      detail1.componentName === detail2.componentName &&
-      detail1.fingerprintType === detail2.fingerprintType
+      second.get(key)?.detail.componentValueHash === detail.componentValueHash
     ) {
       matchedWeight += weight;
     }
+  }
+  for (const [key, { weight }] of second) {
+    if (!first.has(key)) totalWeight += weight;
   }
 
   return totalWeight === 0 ? 0 : matchedWeight / totalWeight;
 }
 
-function calculateUniqueness(
-  targetResponse: FingerprintSet,
-  allResponses: FingerprintSet[],
-): number {
-  if (allResponses.length <= 1) return 1;
+/** この行数を比較するごとにイベントループへ制御を返す。 */
+const UNIQUENESS_ROWS_PER_TICK = 50;
 
-  const otherResponses = allResponses.filter(
-    (response) => response.id !== targetResponse.id,
+/**
+ * 全回答の独自性スコアを計算する。比較は回答数の 2 乗になるため、
+ * 各ペアは 1 回だけ比較し、ロック更新などが止まらないよう途中で中断する。
+ */
+async function calculateUniquenessScoreMap(
+  responses: FingerprintSet[],
+): Promise<Map<string, number>> {
+  const fingerprints = responses.map(toComparableFingerprint);
+  const similaritySums = new Array<number>(responses.length).fill(0);
+  const sessionCounts = new Map<string, number>();
+  for (const response of responses) {
+    const sessionId = response.sessionId?.trim();
+    if (sessionId) {
+      sessionCounts.set(sessionId, (sessionCounts.get(sessionId) ?? 0) + 1);
+    }
+  }
+  // 同じセッションの回答が複数あれば 0 で確定し、比較結果を使わない。
+  const sharesSession = responses.map(
+    (response) =>
+      (sessionCounts.get(response.sessionId?.trim() ?? "") ?? 0) > 1,
   );
 
-  if (otherResponses.length === 0) return 1;
-
-  const targetSessionId = targetResponse.sessionId?.trim();
-  if (
-    targetSessionId &&
-    otherResponses.some(
-      (response) => response.sessionId?.trim() === targetSessionId,
-    )
-  ) {
-    return 0;
+  for (const [i, first] of fingerprints.entries()) {
+    for (let j = i + 1; j < fingerprints.length; j++) {
+      if (sharesSession[i] && sharesSession[j]) continue;
+      const second = fingerprints[j];
+      if (!second) continue;
+      const similarity = calculateSimilarity(first, second);
+      similaritySums[i] = (similaritySums[i] ?? 0) + similarity;
+      similaritySums[j] = (similaritySums[j] ?? 0) + similarity;
+    }
+    if ((i + 1) % UNIQUENESS_ROWS_PER_TICK === 0) {
+      await yieldToEventLoop();
+      throwIfShuttingDown();
+    }
   }
 
-  const averageSimilarity =
-    otherResponses.reduce(
-      (sum, otherResponse) =>
-        sum + calculateSimilarity(targetResponse, otherResponse),
-      0,
-    ) / otherResponses.length;
-
-  return Math.max(0, Math.min(1, 1 - averageSimilarity));
-}
-
-function calculateUniquenessScoreMap(
-  responses: FingerprintSet[],
-): Map<string, number> {
   return new Map(
-    responses.map((response) => [
-      response.id,
-      calculateUniqueness(response, responses),
-    ]),
+    responses.map((response, i) => {
+      if (responses.length <= 1) return [response.id, 1];
+      if (sharesSession[i]) return [response.id, 0];
+      const average = (similaritySums[i] ?? 0) / (responses.length - 1);
+      // 加算順で生じる末尾の誤差が、評価の境界判定を変えないように丸める。
+      const score = Math.round((1 - average) * 1e12) / 1e12;
+      return [response.id, Math.max(0, Math.min(1, score))];
+    }),
   );
 }
 
