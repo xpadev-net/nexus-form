@@ -5,7 +5,7 @@
 ## テストファイル
 
 ### リアルタイム同時編集
-- `realtime-collaboration.spec.ts`: リアルタイムフォーム編集機能のテスト
+- `share-links.spec.ts` の `@ci-realtime`: 2 人の編集者と API 経由の更新が互いに反映されること
 
 ### SystemExternalService機能
 - `system-external-service.spec.ts`: 基本的な外部サービス検証フロー
@@ -14,42 +14,6 @@
 
 ### アクセシビリティ
 - `accessibility.spec.ts`: アクセシビリティ機能のテスト
-
-## テストシナリオ
-
-### 1. 基本的な同時編集（自動マージ）
-- ユーザーA: block-1 の title を編集
-- ユーザーB: block-2 の options を編集
-- 結果: 両方の変更が自動的にマージされ保持される
-
-### 2. 衝突発生と解決
-- ユーザーA: block-1 の title を "Question A" に変更
-- ユーザーB: block-1 の title を "Question B" に変更
-- 結果: 衝突 UI が表示され、どちらかを選択（または手動マージ）
-
-### 3. 異なるフィールドの同時編集（自動マージ）
-- ユーザーA: block-1 の title を編集
-- ユーザーB: block-1 の description を編集
-- 結果: 両方の変更が自動的にマージされる
-
-### 4. 削除との衝突
-- ユーザーA: block-1 を削除
-- ユーザーB: block-1 を編集
-- 結果: 410 Gone エラー → 削除通知を表示
-
-### 5. 配列要素のマージ（自動マージ）
-- ユーザーA: options に "Option D" を追加
-- ユーザーB: options に "Option E" を B-C 間に挿入
-- 結果: [A, B, E, C, D] に自動マージ
-
-### 6. ブロック順序の同時変更（自動マージ）
-- ユーザーA: block-3 を block-1 の後に移動
-- ユーザーB: block-4 を block-2 の後に移動
-- 結果: サーバー側の順序を優先し、ローカルの移動も反映
-
-### 7. ネットワーク断からの復帰
-- ユーザーA: オフライン中に編集
-- ネットワーク復帰後: 自動的にサーバーと同期（自動マージまたは衝突UI表示）
 
 ## テスト実行方法
 
@@ -83,13 +47,13 @@ pnpm test:e2e:headed
 #### 特定のテストファイルのみ実行
 
 ```bash
-pnpm test:e2e -- e2e/realtime-collaboration.spec.ts
+pnpm test:e2e -- e2e/share-links.spec.ts
 ```
 
 #### 特定のテストケースのみ実行
 
 ```bash
-pnpm test:e2e -- --grep "シナリオ1"
+pnpm test:e2e -- --grep "共同編集"
 ```
 
 #### CI と同じ harness 検証
@@ -192,7 +156,7 @@ pnpm test:e2e:headed
 
 3. **特定のテストのみ実行**
 ```bash
-pnpm test:e2e -- --grep "シナリオ1" --headed
+pnpm test:e2e -- --grep "共同編集" --headed
 ```
 
 4. **スクリーンショットを確認**

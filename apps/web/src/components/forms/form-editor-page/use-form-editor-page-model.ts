@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useBlocker, useRouter, useSearch } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   getEditorTabFromSearch,
   isEditOnlyEditorTab,
   isEditorTab,
 } from "@/components/forms/form-editor-tabs";
-import { useFormContentAutosave } from "@/hooks/forms/use-form-content-autosave";
+import { useAuth } from "@/hooks/auth/use-auth";
+import { formDiffQueryKey } from "@/hooks/forms/form-structure-query-keys";
 import { usePageTitle } from "@/hooks/use-page-title";
 import {
   client,
@@ -37,6 +38,8 @@ const updateFormsCacheStatus = (
     ),
   };
 };
+
+const DIFF_REFRESH_DELAY_MS = 1_500;
 
 class DuplicateTitleSaveError extends Error {
   constructor() {
@@ -125,37 +128,38 @@ export function useFormEditorPageModel(formId: string) {
   const hasEditorPermission =
     myPermissionQuery.data?.role === "OWNER" ||
     myPermissionQuery.data?.role === "EDITOR";
-  const canUseEditorRealtimeSync =
-    !myPermissionQuery.isLoading && hasEditorPermission;
-  const canEditForm = canUseEditorRealtimeSync;
+  const canEditForm = !myPermissionQuery.isLoading && hasEditorPermission;
   const canViewResponses =
     !myPermissionQuery.isLoading && myPermissionQuery.data !== undefined;
 
-  const {
-    isSaving,
-    draftContent,
-    isMerging,
-    conflictState,
-    conflictResolutions,
-    setConflictResolutions,
-    resolveConflicts,
-    dismissConflict,
-    handleContentChange,
-    snapshotEditorToDraft,
-    hasUnsavedLocalEdits,
-  } = useFormContentAutosave({
-    formId,
-    contentData: contentQuery.data,
-    contentQueryKey,
-    contentRefetch: contentQuery.refetch,
-    getActiveTab: () => activeTab,
-    enabled: canEditForm,
-    enableRealtimeSync: canUseEditorRealtimeSync,
-  });
+  const { session } = useAuth();
+  const userName = session.data?.user?.name ?? "ゲスト";
 
-  const previousActiveTabRef = useRef(activeTab);
-  const snapshotEditorToDraftRef = useRef(snapshotEditorToDraft);
-  snapshotEditorToDraftRef.current = snapshotEditorToDraft;
+  // 他のタブで使う本文。編集が始まるまでは取得した内容を使う
+  const [editedContent, setEditedContent] = useState<{
+    formId: string;
+    value: string;
+  } | null>(null);
+  const draftContent =
+    editedContent?.formId === formId
+      ? editedContent.value
+      : (contentQuery.data?.plateContent ?? "[]");
+  const handleContentChange = useCallback(
+    (value: string) => setEditedContent({ formId, value }),
+    [formId],
+  );
+  const [isSaving, setIsSaving] = useState(false);
+
+  // 本文はエディタがサーバーに直接送るため、変更が落ち着いたら差分を取り直す
+  useEffect(() => {
+    if (!editedContent) return;
+    const timer = window.setTimeout(() => {
+      void queryClient.invalidateQueries({
+        queryKey: formDiffQueryKey(editedContent.formId),
+      });
+    }, DIFF_REFRESH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [editedContent, queryClient]);
 
   const updateTitleMutation = useMutation({
     mutationFn: (title: string) =>
@@ -373,14 +377,6 @@ export function useFormEditorPageModel(formId: string) {
   }, [activeTab]);
 
   useEffect(() => {
-    const previousActiveTab = previousActiveTabRef.current;
-    if (previousActiveTab === "editor" && activeTab !== "editor") {
-      snapshotEditorToDraftRef.current();
-    }
-    previousActiveTabRef.current = activeTab;
-  }, [activeTab]);
-
-  useEffect(() => {
     if (!formIdForStatus || FormStatus.safeParse(rawFormStatus).success) {
       return;
     }
@@ -392,14 +388,25 @@ export function useFormEditorPageModel(formId: string) {
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
-      if (hasUnsavedLocalEdits()) {
+      if (isSaving) {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
-  }, [hasUnsavedLocalEdits]);
+  }, [isSaving]);
+
+  // アプリ内の移動では beforeunload が発火しないため、ここで確認する(タブの切り替えは除く)
+  useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      current.pathname !== next.pathname &&
+      !window.confirm(
+        "サーバーに未反映の変更があります。このまま移動すると失われます。移動しますか?",
+      ),
+    disabled: !isSaving,
+    enableBeforeUnload: false,
+  });
 
   const handleTabChange = (value: string) => {
     if (!isEditorTab(value) || value === activeTab) return;
@@ -432,15 +439,13 @@ export function useFormEditorPageModel(formId: string) {
     archiveForm: () => archiveMutation.mutate(),
     canEditForm,
     canViewResponses,
-    conflictResolutions,
-    conflictState,
     deleteForm: () => deleteMutation.mutate(),
-    dismissConflict,
     draftContent,
     duplicateForm: () => duplicateMutation.mutate(),
     formData,
     formStatus,
     handleContentChange,
+    handleSavingChange: setIsSaving,
     handlePublishStatusChange,
     handleTabChange,
     isArchivePending: archiveMutation.isPending || unarchiveMutation.isPending,
@@ -450,15 +455,11 @@ export function useFormEditorPageModel(formId: string) {
     isDuplicatePending: duplicateMutation.isPending,
     isFormError: formQuery.isError,
     isFormLoading: formQuery.isLoading || myPermissionQuery.isLoading,
-    isMerging,
     isNotFound,
     isSaving,
     isTitlePending: updateTitleMutation.isPending,
-    plateContent: contentQuery.data?.plateContent ?? "[]",
     refetchContent,
-    resolveConflicts,
     responsesEverActive,
-    setConflictResolutions,
     setShowDeleteModal,
     setShowDuplicateModal,
     shareToken,
@@ -473,5 +474,6 @@ export function useFormEditorPageModel(formId: string) {
       });
     },
     updateTitleDraft: setTitleDraft,
+    userName,
   };
 }

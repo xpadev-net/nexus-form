@@ -101,4 +101,18 @@ describe("collab document", () => {
       rejected: true,
     });
   });
+
+  it("gives an empty form a paragraph to type into", () => {
+    const doc = new Y.Doc();
+
+    loadDocument(
+      doc,
+      { plateContent: null, plateContentVersion: 0 },
+      undefined,
+    );
+
+    expect(readContent(doc)).toEqual([
+      { type: "p", nodeId: expect.any(String), children: [{ text: "" }] },
+    ]);
+  });
 });

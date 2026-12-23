@@ -5,6 +5,10 @@ import { NO_CHANGES_TO_PUBLISH_CODE } from "@nexus-form/shared";
 import { and, count, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  CollabRejectedError,
+  flushCollabDocument,
+} from "../lib/collab/connections";
+import {
   paginationMetadata,
   paginationQuerySchema,
 } from "../lib/constants/pagination";
@@ -370,6 +374,7 @@ export const formsSnapshotsRouter = createHonoApp()
       if (!auth) return c.json(errorResponse("Unauthorized"), 401);
       const { changeLog } = c.req.valid("json");
       try {
+        await flushCollabDocument(formId);
         const result = await publishSnapshot(
           formId,
           resolveAuditUserId(auth.user_id),
@@ -380,6 +385,9 @@ export const formsSnapshotsRouter = createHonoApp()
         const response = PublishSnapshotResponseSchema.parse(result);
         return c.json(response);
       } catch (error) {
+        if (error instanceof CollabRejectedError) {
+          return c.json(errorResponse(error.message), 413);
+        }
         if (error instanceof NoChangesError) {
           const response = NoChangesToPublishErrorResponseSchema.parse({
             ...errorResponse(error.message),
@@ -473,6 +481,10 @@ export const formsSnapshotsRouter = createHonoApp()
   .get("/:id/diff", async (c) => {
     const formId = c.req.param("id");
     try {
+      // 編集中の本文との差分を返す。保存できない本文は保存済みの内容で比較する
+      await flushCollabDocument(formId).catch((error: unknown) => {
+        if (!(error instanceof CollabRejectedError)) throw error;
+      });
       const result = await calculateFormDiff(formId);
       const response = FormDiffResponseSchema.parse({
         success: true,

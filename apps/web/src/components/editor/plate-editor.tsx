@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import type { PlateEditorProps } from "./plate-editor-internal";
 
 const LazyPlateEditorInternal = lazy(() =>
   import("./plate-editor-internal").then((m) => ({
@@ -6,13 +7,7 @@ const LazyPlateEditorInternal = lazy(() =>
   })),
 );
 
-type Props = {
-  value: string;
-  onChange: (value: string) => void;
-  readOnly?: boolean;
-};
-
-export function PlateEditor(props: Props) {
+export function PlateEditor(props: PlateEditorProps) {
   return (
     <Suspense
       fallback={<div className="p-4 text-muted-foreground">読み込み中...</div>}

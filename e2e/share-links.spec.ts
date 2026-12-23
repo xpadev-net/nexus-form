@@ -11,7 +11,6 @@ const seededValidationRuleIdPrefix = "e2e-validation-rule-";
 const validationProviderName = "e2e_validation";
 const validationRuleType = "matches_fixture";
 const validationExpectedValue = "ci-validation-value";
-const documentHiddenStateKey = "nexus-form-e2e-document-hidden";
 
 type SeededShareLinkForm = {
   formId: string;
@@ -233,48 +232,43 @@ async function seedShareLinkForm(
   return { formId, publicId, viewerToken, editorToken, questionBlockId };
 }
 
-async function waitForEditorEventConnection(
+async function openSharedEditor(
   page: Page,
   formId: string,
+  token: string,
 ): Promise<void> {
-  await page.waitForResponse(
-    (response) => {
-      const url = new URL(response.url());
-      return (
-        response.status() === 200 &&
-        url.pathname === `/api/forms/${formId}/editor/events`
-      );
-    },
-    { timeout: 15_000 },
+  await page.goto(
+    `/forms/${formId}/edit?shareToken=${encodeURIComponent(token)}`,
+    { waitUntil: "domcontentloaded" },
   );
+  await expect(
+    page.locator('[data-slate-string="true"]', {
+      hasText: "E2E share link question",
+    }),
+  ).toBeVisible();
 }
 
-async function installDocumentVisibilityControl(page: Page): Promise<void> {
-  await page.addInitScript((stateKey) => {
-    Reflect.set(globalThis, stateKey, false);
-    Object.defineProperty(document, "hidden", {
-      configurable: true,
-      get: () => Reflect.get(globalThis, stateKey) === true,
-    });
-    Object.defineProperty(document, "visibilityState", {
-      configurable: true,
-      get: () =>
-        Reflect.get(globalThis, stateKey) === true ? "hidden" : "visible",
-    });
-  }, documentHiddenStateKey);
-}
-
-async function setDocumentVisibility(
+async function getFormContent(
   page: Page,
-  hidden: boolean,
-): Promise<void> {
-  await page.evaluate(
-    ({ hidden, stateKey }) => {
-      Reflect.set(globalThis, stateKey, hidden);
-      document.dispatchEvent(new Event("visibilitychange"));
-    },
-    { hidden, stateKey: documentHiddenStateKey },
-  );
+  formId: string,
+  token: string,
+): Promise<{ plateContent: string; plateContentVersion: number }> {
+  const response = await page.request.get(`/api/forms/${formId}/content`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(response.status()).toBe(200);
+  const body: unknown = await response.json();
+  if (
+    !isRecord(body) ||
+    typeof body.plateContent !== "string" ||
+    typeof body.plateContentVersion !== "number"
+  ) {
+    throw new Error("Content lookup returned an invalid payload");
+  }
+  return {
+    plateContent: body.plateContent,
+    plateContentVersion: body.plateContentVersion,
+  };
 }
 
 async function getValidationState(
@@ -435,7 +429,7 @@ test.describe("共有リンク編集画面", () => {
     expect(viewerUpdateStatus).toBe(403);
   });
 
-  test("editor SSE が共同編集イベントを再接続後も受信する", {
+  test("共同編集の変更と外部からの更新が他の編集者に反映される", {
     tag: ["@ci-critical", "@ci-realtime"],
   }, async ({ browser }) => {
     test.setTimeout(60_000);
@@ -446,129 +440,63 @@ test.describe("共有リンク編集画面", () => {
     const writerContext = await browser.newContext({ baseURL: getBaseURL() });
     const listenerPage = await listenerContext.newPage();
     const writerPage = await writerContext.newPage();
-    await installDocumentVisibilityControl(listenerPage);
 
     try {
-      const initialConnection = waitForEditorEventConnection(
-        listenerPage,
+      await openSharedEditor(listenerPage, seeded.formId, seeded.editorToken);
+      await openSharedEditor(writerPage, seeded.formId, seeded.editorToken);
+
+      const current = await getFormContent(
+        writerPage,
         seeded.formId,
+        seeded.editorToken,
       );
-      await listenerPage.goto(
-        `/forms/${seeded.formId}/edit?shareToken=${encodeURIComponent(
-          seeded.editorToken,
-        )}`,
-        { waitUntil: "domcontentloaded" },
-      );
-      await expect(listenerPage.getByText("E2E Share Link Form")).toBeVisible();
-      await initialConnection;
-
-      await setDocumentVisibility(listenerPage, true);
-
-      const contentBeforeRecovery = await writerPage.request.get(
-        `/api/forms/${seeded.formId}/content`,
-        { headers: { Authorization: `Bearer ${seeded.editorToken}` } },
-      );
-      expect(contentBeforeRecovery.status()).toBe(200);
-      const contentBeforeRecoveryBody: unknown =
-        await contentBeforeRecovery.json();
-      if (
-        !isRecord(contentBeforeRecoveryBody) ||
-        typeof contentBeforeRecoveryBody.plateContentVersion !== "number"
-      ) {
-        throw new Error("Content lookup returned an invalid version");
-      }
-
-      const recoveredContent = JSON.stringify([
-        {
-          type: "p",
-          children: [{ text: "recovered update" }],
-        },
-      ]);
-      const recoveredSave = await writerPage.request.put(
+      const externalSave = await writerPage.request.put(
         `/api/forms/${seeded.formId}/content`,
         {
           data: {
-            expectedVersion: contentBeforeRecoveryBody.plateContentVersion,
-            plateContent: recoveredContent,
+            expectedVersion: current.plateContentVersion,
+            plateContent: JSON.stringify([
+              { type: "p", children: [{ text: "external update" }] },
+            ]),
           },
           headers: { Authorization: `Bearer ${seeded.editorToken}` },
         },
       );
-      expect(recoveredSave.status()).toBe(200);
+      expect(externalSave.status()).toBe(200);
 
-      const recoveredConnection = waitForEditorEventConnection(
-        listenerPage,
-        seeded.formId,
-      );
-      await setDocumentVisibility(listenerPage, false);
-      await recoveredConnection;
+      for (const page of [listenerPage, writerPage]) {
+        await expect(
+          page.locator('[data-slate-string="true"]', {
+            hasText: "external update",
+          }),
+        ).toBeVisible();
+      }
+
+      await writerPage
+        .locator('[data-slate-string="true"]', { hasText: "external update" })
+        .click();
+      await writerPage.keyboard.press("End");
+      await writerPage.keyboard.type(" from writer");
+
       await expect(
         listenerPage.locator('[data-slate-string="true"]', {
-          hasText: "recovered update",
+          hasText: "external update from writer",
         }),
       ).toBeVisible();
-
-      await listenerPage.waitForTimeout(2_100);
-      const contentAfterRecovery = await writerPage.request.get(
-        `/api/forms/${seeded.formId}/content`,
-        { headers: { Authorization: `Bearer ${seeded.editorToken}` } },
-      );
-      expect(contentAfterRecovery.status()).toBe(200);
-      const contentAfterRecoveryBody: unknown =
-        await contentAfterRecovery.json();
-      if (
-        !isRecord(contentAfterRecoveryBody) ||
-        typeof contentAfterRecoveryBody.plateContentVersion !== "number"
-      ) {
-        throw new Error(
-          "Post-recovery content lookup returned an invalid payload",
-        );
-      }
-      expect(contentAfterRecoveryBody.plateContent).toContain(
-        "recovered update",
-      );
-
-      const postReconnectContent = JSON.stringify([
-        {
-          type: "p",
-          children: [{ text: "post reconnect update" }],
-        },
-      ]);
-      const postReconnectSave = await writerPage.request.put(
-        `/api/forms/${seeded.formId}/content`,
-        {
-          data: {
-            expectedVersion: contentAfterRecoveryBody.plateContentVersion,
-            plateContent: postReconnectContent,
-          },
-          headers: { Authorization: `Bearer ${seeded.editorToken}` },
-        },
-      );
-      expect(postReconnectSave.status()).toBe(200);
-      await expect(
-        listenerPage.locator('[data-slate-string="true"]', {
-          hasText: "post reconnect update",
-        }),
-      ).toBeVisible();
-
-      const finalContent = await writerPage.request.get(
-        `/api/forms/${seeded.formId}/content`,
-        { headers: { Authorization: `Bearer ${seeded.editorToken}` } },
-      );
-      expect(finalContent.status()).toBe(200);
-      const finalBody: unknown = await finalContent.json();
-      if (
-        !isRecord(finalBody) ||
-        typeof finalBody.plateContentVersion !== "number"
-      ) {
-        throw new Error("Final content lookup returned an invalid payload");
-      }
-      expect(finalBody.plateContent).toContain("post reconnect update");
-      expect(finalBody.plateContentVersion).toBeGreaterThanOrEqual(
-        contentAfterRecoveryBody.plateContentVersion + 1,
-      );
+      await expect
+        .poll(
+          async () =>
+            (
+              await getFormContent(
+                writerPage,
+                seeded.formId,
+                seeded.editorToken,
+              )
+            ).plateContent,
+          { timeout: 20_000 },
+        )
+        .toContain("external update from writer");
     } finally {
-      await setDocumentVisibility(listenerPage, false).catch(() => {});
       await listenerContext.close();
       await writerContext.close();
     }
