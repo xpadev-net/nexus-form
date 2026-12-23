@@ -4,15 +4,18 @@ import type { Duplex } from "node:stream";
 import { Redis } from "@hocuspocus/extension-redis";
 import { Hocuspocus } from "@hocuspocus/server";
 import { type WebSocket, WebSocketServer } from "ws";
+import type * as Y from "yjs";
 import { getRedisClient } from "../cache/redis-client";
 import { logError } from "../logger";
+import { publishEditorEvent } from "../redis-publisher";
 import { resolveCollabAccess } from "./authorize";
-import { registerCollabCloser } from "./connections";
-import { syncCollabDocument } from "./persistence";
+import { COLLAB_REVOKED_CHANNEL, registerCollabCloser } from "./connections";
+import { findOutdatedDocuments, syncCollabDocument } from "./persistence";
 
 export const COLLAB_PATH = "/api/collab";
 
 const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+const OUTDATED_CHECK_INTERVAL_MS = 2_000;
 
 export interface UpgradableServer {
   on(
@@ -39,6 +42,28 @@ export function startCollabServer(
   allowedOrigins: readonly string[],
 ) {
   const redis = getRedisClient();
+
+  const store = async (formId: string, document: Y.Doc) => {
+    const { version, rejected } = await syncCollabDocument(
+      formId,
+      document,
+      "store",
+    );
+    if (rejected) {
+      logError("[collab] Document exceeds the size limit", "api", { formId });
+      hocuspocus.closeConnections(formId);
+      return;
+    }
+    if (version === undefined) return;
+    void publishEditorEvent({
+      type: "document_changed",
+      formId,
+      updatedBy: "collab",
+      version,
+      timestamp: new Date().toISOString(),
+    });
+  };
+
   const hocuspocus = new Hocuspocus({
     name: `api-${randomUUID()}`,
     quiet: true,
@@ -67,10 +92,44 @@ export function startCollabServer(
       await syncCollabDocument(documentName, document, "load");
     },
     async onStoreDocument({ documentName, document }) {
-      await syncCollabDocument(documentName, document, "store");
+      await store(documentName, document);
     },
   });
   registerCollabCloser((formId) => hocuspocus.closeConnections(formId));
+
+  // 別のインスタンスで行われた権限の剥奪を受け取る
+  const subscriber = redis?.duplicate();
+  subscriber?.on("error", (error) => {
+    logError("[collab] Redis subscriber error", "api", { error });
+  });
+  subscriber?.on("message", (_channel, formId) => {
+    hocuspocus.closeConnections(formId);
+  });
+  subscriber?.subscribe(COLLAB_REVOKED_CHANNEL).catch((error: unknown) => {
+    logError("[collab] Failed to subscribe to revocations", "api", { error });
+  });
+
+  let checking = false;
+  const reloadOutdated = async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      const open = [...hocuspocus.documents.keys()];
+      for (const formId of await findOutdatedDocuments(open)) {
+        const document = hocuspocus.documents.get(formId);
+        if (document) await store(formId, document);
+      }
+    } catch (error) {
+      logError("[collab] Failed to reload documents", "api", { error });
+    } finally {
+      checking = false;
+    }
+  };
+  const outdatedCheck = setInterval(
+    () => void reloadOutdated(),
+    OUTDATED_CHECK_INTERVAL_MS,
+  );
+  outdatedCheck.unref();
 
   const sockets = new WebSocketServer({
     noServer: true,
@@ -115,6 +174,8 @@ export function startCollabServer(
     /** 接続を閉じ、未保存の変更を書き出す */
     async destroy(): Promise<void> {
       registerCollabCloser(undefined);
+      clearInterval(outdatedCheck);
+      await subscriber?.quit().catch(() => undefined);
       sockets.close();
       await hocuspocus.destroy();
     },

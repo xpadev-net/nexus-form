@@ -14,6 +14,10 @@ import type {
 import { getEditorChannel, getValidationChannel } from "@nexus-form/shared";
 import Redis from "ioredis";
 import { closeLocalSseConnectionsForAccessRevoked } from "../routes/forms-sse";
+import {
+  COLLAB_REVOKED_CHANNEL,
+  closeCollabConnections,
+} from "./collab/connections";
 import { logError, logInfo } from "./logger";
 import { getRedisConnection } from "./redis";
 
@@ -112,6 +116,7 @@ export async function publishSseAccessRevoked(
     timestamp: new Date().toISOString(),
   };
   const targetLogFields = describeAccessRevokeTarget(target);
+  closeCollabConnections(formId);
   let closedLocalConnections = 0;
 
   try {
@@ -143,9 +148,10 @@ export async function publishSseAccessRevoked(
 
   const channels = [getEditorChannel(formId), getValidationChannel(formId)];
   try {
-    await Promise.all(
-      channels.map((channel) => client.publish(channel, payload)),
-    );
+    await Promise.all([
+      ...channels.map((channel) => client.publish(channel, payload)),
+      client.publish(COLLAB_REVOKED_CHANNEL, formId),
+    ]);
   } catch (error) {
     logError("Failed to publish SSE access revoke event", "service", {
       error: error instanceof Error ? error.message : String(error),

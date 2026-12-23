@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { ensureNodeIds, validatePlateContent } from "@nexus-form/shared";
 import { slateNodesToInsertDelta, yTextToSlateElement } from "@slate-yjs/core";
 import * as Y from "yjs";
@@ -5,6 +6,7 @@ import * as Y from "yjs";
 /** @platejs/yjs が本文を置く共有型の名前 */
 const CONTENT_KEY = "content";
 const MAX_PLATE_CONTENT_BYTES = 5 * 1024 * 1024;
+const MAX_STATE_BYTES = 20 * 1024 * 1024;
 
 export interface ContentRow {
   plateContent: string | null;
@@ -19,6 +21,10 @@ export interface CollabState {
 export interface Reconciled extends CollabState {
   /** 本文を書き戻す必要がある場合だけ入る */
   plateContent?: string;
+}
+
+export interface Rejected {
+  rejected: true;
 }
 
 function parseNodes(plateContent: string | null): unknown[] {
@@ -67,15 +73,24 @@ export function loadDocument(
   return { state: encode(doc), contentVersion: row.plateContentVersion };
 }
 
+function isSameContent(plateContent: string | null, nodes: unknown[]) {
+  return (
+    plateContent !== null && isDeepStrictEqual(JSON.parse(plateContent), nodes)
+  );
+}
+
 /**
  * 編集中のドキュメントを保存する。
  * 復元や API 経由の更新があった場合はそちらを優先し、ドキュメントへ反映する。
+ * 上限を超えたドキュメントは保存しない。
  */
 export function storeDocument(
   doc: Y.Doc,
   row: ContentRow,
   stored: CollabState | undefined,
-): Reconciled {
+): Reconciled | Rejected {
+  // 他のインスタンスが保存した変更(本文の差し替えを含む)を先に取り込む
+  if (stored) Y.applyUpdate(doc, stored.state);
   if (stored?.contentVersion !== row.plateContentVersion) {
     replaceContent(doc, row.plateContent);
     return { state: encode(doc), contentVersion: row.plateContentVersion };
@@ -84,15 +99,18 @@ export function storeDocument(
   const nodes = readContent(doc);
   ensureNodeIds(nodes);
   const plateContent = JSON.stringify(nodes);
-  const unchanged = plateContent === row.plateContent;
-  const storable =
-    validatePlateContent(nodes) &&
-    Buffer.byteLength(plateContent) <= MAX_PLATE_CONTENT_BYTES;
-  if (unchanged || !storable) {
-    return { state: encode(doc), contentVersion: row.plateContentVersion };
+  const state = encode(doc);
+  if (
+    state.byteLength > MAX_STATE_BYTES ||
+    Buffer.byteLength(plateContent) > MAX_PLATE_CONTENT_BYTES
+  ) {
+    return { rejected: true };
+  }
+  if (isSameContent(row.plateContent, nodes) || !validatePlateContent(nodes)) {
+    return { state, contentVersion: row.plateContentVersion };
   }
   return {
-    state: encode(doc),
+    state,
     contentVersion: row.plateContentVersion + 1,
     plateContent,
   };

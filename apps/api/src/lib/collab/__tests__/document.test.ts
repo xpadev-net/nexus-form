@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { loadDocument, readContent, storeDocument } from "../document";
+import {
+  type CollabState,
+  loadDocument,
+  type Reconciled,
+  type Rejected,
+  readContent,
+  storeDocument,
+} from "../document";
 
 const content = (text: string) =>
   JSON.stringify([{ type: "p", children: [{ text }], nodeId: "a" }]);
@@ -9,6 +16,17 @@ const row = (text: string, plateContentVersion: number) => ({
   plateContent: content(text),
   plateContentVersion,
 });
+
+function saved(result: Reconciled | Rejected): Reconciled {
+  if ("rejected" in result) throw new Error("rejected");
+  return result;
+}
+
+const store = (
+  doc: Y.Doc,
+  current: Parameters<typeof storeDocument>[1],
+  stored: CollabState,
+) => saved(storeDocument(doc, current, stored));
 
 const texts = (doc: Y.Doc) => JSON.stringify(readContent(doc));
 
@@ -26,14 +44,14 @@ describe("collab document", () => {
     const doc = new Y.Doc();
     const stored = loadDocument(doc, row("hello", 3), undefined);
 
-    const unchanged = storeDocument(
+    const unchanged = store(
       doc,
       { plateContent: texts(doc), plateContentVersion: 3 },
       stored,
     );
     expect(unchanged.plateContent).toBeUndefined();
 
-    const edited = storeDocument(doc, row("old", 3), stored);
+    const edited = store(doc, row("old", 3), stored);
     expect(edited.contentVersion).toBe(4);
     expect(edited.plateContent).toBe(texts(doc));
   });
@@ -42,7 +60,7 @@ describe("collab document", () => {
     const doc = new Y.Doc();
     const stored = loadDocument(doc, row("draft", 3), undefined);
 
-    const next = storeDocument(doc, row("restored", 4), stored);
+    const next = store(doc, row("restored", 4), stored);
 
     expect(next).toMatchObject({ contentVersion: 4 });
     expect(next.plateContent).toBeUndefined();
@@ -59,5 +77,28 @@ describe("collab document", () => {
     Y.applyUpdate(server, Y.encodeStateAsUpdate(client));
 
     expect(readContent(server)).toEqual(JSON.parse(content("restored")));
+  });
+
+  it("does not restore twice or revert it on another instance", () => {
+    const first = new Y.Doc();
+    const stored = loadDocument(first, row("draft", 3), undefined);
+    const second = new Y.Doc();
+    loadDocument(second, row("draft", 3), stored);
+
+    const restored = store(first, row("restored", 4), stored);
+    const next = store(second, row("restored", 4), restored);
+
+    expect(next.plateContent).toBeUndefined();
+    expect(readContent(second)).toEqual(JSON.parse(content("restored")));
+  });
+
+  it("rejects a document over the size limit", () => {
+    const doc = new Y.Doc();
+    const stored = loadDocument(doc, row("hello", 3), undefined);
+    doc.getText("other").insert(0, "x".repeat(21 * 1024 * 1024));
+
+    expect(storeDocument(doc, row("hello", 3), stored)).toEqual({
+      rejected: true,
+    });
   });
 });
