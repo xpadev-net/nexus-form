@@ -36,6 +36,7 @@ export function PlateEditorInternal({
   const [hasSynced, setHasSynced] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
   const [isDenied, setIsDenied] = useState(false);
+  const [isViewOnly, setIsViewOnly] = useState(false);
   const [cursor] = useState(() => createCursorData(userName));
 
   const editor = usePlateEditor(
@@ -43,6 +44,7 @@ export function PlateEditorInternal({
       plugins: [
         ...(readOnly ? ViewerKit : EditorKit),
         YjsPlugin.configure({
+          render: { afterEditable: RemoteCursors },
           options: {
             cursors: { data: cursor },
             onSyncChange: ({ isSynced }) => {
@@ -57,6 +59,9 @@ export function PlateEditorInternal({
                   name: formId,
                   token: shareToken ?? "",
                   onAuthenticationFailed: () => setIsDenied(true),
+                  // 再認証で権限が下がった場合は編集できないようにする
+                  onAuthenticated: ({ scope }) =>
+                    setIsViewOnly(scope === "readonly"),
                   onUnsyncedChanges: ({ number }) => onSavingChange(number > 0),
                   // サーバーがこのドキュメントだけを閉じた場合は認証し直す
                   onClose: () => {
@@ -106,10 +111,16 @@ export function PlateEditorInternal({
 
   const isReady = initialized && hasSynced;
 
+  // 初回同期の本文は準備が整う前に届くため、整った時点で通知する
+  useEffect(() => {
+    if (!isReady) return;
+    onChange(JSON.stringify(sanitizeFormPlateContentForSave(editor.children)));
+  }, [isReady, editor, onChange]);
+
   return (
     <Plate
       editor={editor}
-      readOnly={readOnly || isDenied}
+      readOnly={readOnly || isDenied || isViewOnly}
       onChange={({ value }) => {
         if (!isReady) return;
         onChange(JSON.stringify(sanitizeFormPlateContentForSave(value)));
@@ -127,9 +138,7 @@ export function PlateEditorInternal({
       ) : null}
       {isReady ? (
         <EditorContainer className="min-h-[500px]">
-          <RemoteCursors>
-            <Editor variant="fullWidth" />
-          </RemoteCursors>
+          <Editor variant="fullWidth" />
         </EditorContainer>
       ) : (
         <div role="status" className="p-4 text-muted-foreground">

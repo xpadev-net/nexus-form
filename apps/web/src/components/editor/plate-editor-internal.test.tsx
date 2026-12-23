@@ -55,6 +55,7 @@ const collabHarness = vi.hoisted(() => {
   return {
     yjs,
     editor: {
+      children: [] as unknown[],
       getApi: () => ({ yjs }),
       getOptions: () => ({ _providers: [] }),
     },
@@ -74,7 +75,7 @@ vi.mock("@platejs/yjs/react", () => ({
 }));
 
 vi.mock("@/components/editor/remote-cursors", () => ({
-  RemoteCursors: ({ children }: { children: ReactNode }) => <>{children}</>,
+  RemoteCursors: () => null,
 }));
 
 const elementHarness = vi.hoisted(
@@ -401,8 +402,8 @@ describe("PlateEditorInternal", () => {
       });
     });
 
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(onChange.mock.calls[0]?.[0] ?? "[]")).toEqual([
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(onChange.mock.lastCall?.[0] ?? "[]")).toEqual([
       { type: "p", children: [{ text: "Before" }] },
       { type: "p", children: [{ text: "" }] },
       { type: "p", children: [{ text: "/" }] },
@@ -415,6 +416,21 @@ describe("PlateEditorInternal", () => {
     ]);
 
     act(() => root.unmount());
+  });
+
+  it("reports the synced document once it is ready", async () => {
+    collabHarness.editor.children = [
+      { type: "p", children: [{ text: "Synced" }] },
+    ];
+    const { root, onChange } = await renderEditor();
+    sync();
+
+    expect(JSON.parse(onChange.mock.lastCall?.[0] ?? "[]")).toEqual(
+      collabHarness.editor.children,
+    );
+
+    act(() => root.unmount());
+    collabHarness.editor.children = [];
   });
 
   it("renders viewers with the read-only kit", async () => {

@@ -86,10 +86,13 @@ function updateMockFormTitle(title: string | undefined) {
   return { form: (formQueryState.data as { form: unknown }).form };
 }
 
+const blockerMock = vi.hoisted(() => vi.fn());
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
   useParams: () => ({ id: "form-1" }),
   useRouter: () => ({ navigate: navigateMock }),
+  useBlocker: blockerMock,
   useSearch: () => ({ shareToken: searchShareToken, tab: searchTab }),
 }));
 
@@ -566,6 +569,27 @@ describe("FormEditorPage tab synchronization", () => {
     expect(event.defaultPrevented).toBe(prevented);
 
     act(() => root.unmount());
+  });
+
+  it("asks before leaving the form while changes are unsent", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const container = document.createElement("div");
+    const root = renderPage(container);
+    act(() => {
+      editorPropsMock.mock.lastCall?.[0].onSavingChange(true);
+    });
+
+    const blocker = blockerMock.mock.lastCall?.[0];
+    const edit = { pathname: "/forms/form-1/edit" };
+    expect(blocker.disabled).toBe(false);
+    expect(blocker.shouldBlockFn({ current: edit, next: edit })).toBe(false);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(
+      blocker.shouldBlockFn({ current: edit, next: { pathname: "/" } }),
+    ).toBe(true);
+
+    act(() => root.unmount());
+    confirm.mockRestore();
   });
 
   it("removes the browser unload listener when the editor page unmounts", () => {

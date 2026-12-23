@@ -1,17 +1,20 @@
 import { useRemoteCursorOverlayPositions } from "@slate-yjs/react";
-import { type FC, type ReactNode, useRef } from "react";
+import { useEditorContainerRef } from "platejs/react";
+import type { ReactElement } from "react";
 import type { CursorData } from "@/components/editor/collab";
 
-/** 他の編集者のカーソルと選択範囲を本文に重ねて表示する */
-export const RemoteCursors: FC<{ children: ReactNode }> = ({ children }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
+/**
+ * 他の編集者のカーソルと選択範囲を本文に重ねて表示する。
+ * Slate のコンテキストが必要なため、YjsPlugin の afterEditable として描画する。
+ */
+export function RemoteCursors(): ReactElement {
+  const containerRef = useEditorContainerRef();
   const [cursors] = useRemoteCursorOverlayPositions<CursorData>({
     containerRef,
   });
 
   return (
-    <div ref={containerRef} className="relative">
-      {children}
+    <>
       {cursors.map(({ clientId, data, caretPosition, selectionRects }) => (
         <div key={clientId} aria-hidden className="pointer-events-none">
           {selectionRects.map((rect) => (
@@ -36,6 +39,6 @@ export const RemoteCursors: FC<{ children: ReactNode }> = ({ children }) => {
           ) : null}
         </div>
       ))}
-    </div>
+    </>
   );
-};
+}

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter, useSearch } from "@tanstack/react-router";
+import { useBlocker, useRouter, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -8,6 +8,7 @@ import {
   isEditorTab,
 } from "@/components/forms/form-editor-tabs";
 import { useAuth } from "@/hooks/auth/use-auth";
+import { formDiffQueryKey } from "@/hooks/forms/form-structure-query-keys";
 import { usePageTitle } from "@/hooks/use-page-title";
 import {
   client,
@@ -37,6 +38,8 @@ const updateFormsCacheStatus = (
     ),
   };
 };
+
+const DIFF_REFRESH_DELAY_MS = 1_500;
 
 class DuplicateTitleSaveError extends Error {
   constructor() {
@@ -146,6 +149,17 @@ export function useFormEditorPageModel(formId: string) {
     [formId],
   );
   const [isSaving, setIsSaving] = useState(false);
+
+  // 本文はエディタがサーバーに直接送るため、変更が落ち着いたら差分を取り直す
+  useEffect(() => {
+    if (!editedContent) return;
+    const timer = window.setTimeout(() => {
+      void queryClient.invalidateQueries({
+        queryKey: formDiffQueryKey(editedContent.formId),
+      });
+    }, DIFF_REFRESH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [editedContent, queryClient]);
 
   const updateTitleMutation = useMutation({
     mutationFn: (title: string) =>
@@ -382,6 +396,17 @@ export function useFormEditorPageModel(formId: string) {
     window.addEventListener("beforeunload", handler);
     return () => window.removeEventListener("beforeunload", handler);
   }, [isSaving]);
+
+  // アプリ内の移動では beforeunload が発火しないため、ここで確認する(タブの切り替えは除く)
+  useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      current.pathname !== next.pathname &&
+      !window.confirm(
+        "サーバーに未反映の変更があります。このまま移動すると失われます。移動しますか?",
+      ),
+    disabled: !isSaving,
+    enableBeforeUnload: false,
+  });
 
   const handleTabChange = (value: string) => {
     if (!isEditorTab(value) || value === activeTab) return;

@@ -111,6 +111,8 @@ describe("collab document", () => {
       undefined,
     );
 
-    expect(readContent(doc)).toEqual([{ type: "p", children: [{ text: "" }] }]);
+    expect(readContent(doc)).toEqual([
+      { type: "p", nodeId: expect.any(String), children: [{ text: "" }] },
+    ]);
   });
 });

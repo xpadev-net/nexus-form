@@ -49,6 +49,8 @@ function replaceContent(doc: Y.Doc, plateContent: string | null): void {
   const nodes = parsed.length
     ? parsed
     : [{ type: "p", children: [{ text: "" }] }];
+  // ID がないと保存のたびに採番され、変更がなくてもバージョンが進む
+  ensureNodeIds(nodes);
   const text = doc.get(CONTENT_KEY, Y.XmlText);
   doc.transact(() => {
     if (text.length > 0) text.delete(0, text.length);

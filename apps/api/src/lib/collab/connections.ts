@@ -21,3 +21,11 @@ export function closeCollabConnections(formId: string): void {
 export async function flushCollabDocument(formId: string): Promise<void> {
   await handlers?.flush(formId);
 }
+
+/** 編集中の本文を保存できなかった(サイズ上限の超過) */
+export class CollabRejectedError extends Error {
+  constructor() {
+    super("本文が大きすぎるため保存できません");
+    this.name = "CollabRejectedError";
+  }
+}

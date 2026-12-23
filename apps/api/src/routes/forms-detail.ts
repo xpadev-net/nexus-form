@@ -22,7 +22,10 @@ import { sql } from "drizzle-orm/sql";
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
-import { flushCollabDocument } from "../lib/collab/connections";
+import {
+  CollabRejectedError,
+  flushCollabDocument,
+} from "../lib/collab/connections";
 import { withDualFormAuth } from "../lib/dual-auth";
 import { FormStructureNotFoundError } from "../lib/errors/form-errors";
 import {
@@ -544,7 +547,12 @@ export const formsDetailRouter = createHonoApp()
       const auth = c.get("dualAuthContext");
       if (!auth) return c.json(errorResponse("Unauthorized"), 401);
 
-      await flushCollabDocument(id);
+      try {
+        await flushCollabDocument(id);
+      } catch (error) {
+        if (!(error instanceof CollabRejectedError)) throw error;
+        return c.json(errorResponse(error.message), 413);
+      }
 
       const [sourceForm] = await db
         .select()
