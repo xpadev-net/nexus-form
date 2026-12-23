@@ -102,6 +102,8 @@ COPY --from=builder --chown=65532:65532 /app/plugins/validation /app/plugins/val
 COPY --from=builder --chown=65532:65532 /app/apps/web/dist ./apps/web/dist
 
 COPY ./docker/start.mjs /app/start.mjs
+# runner は base を継承しないため、ここで改めて指定する
+ENV NODE_ENV=production
 ENV NODE_PATH=/app/node_modules
 
 ARG GIT_HASH
